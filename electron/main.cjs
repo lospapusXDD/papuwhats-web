@@ -1,5 +1,40 @@
-const { app, BrowserWindow, session, Tray, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, session, Tray, Menu, nativeImage, shell } = require('electron');
 const path = require('path');
+
+// ── Orígenes de confianza (parche de auditoría) ──
+const REMOTE_URL = 'https://lospapusxdd.github.io/papuwhats-web/';
+const TRUSTED_ORIGIN = 'https://lospapusxdd.github.io';
+const LOCAL_PATH = path.join(__dirname, '../dist/index.html');
+
+const LOCAL_DIR = path.resolve(__dirname, '../dist');
+function parseUrl(u) { try { return new URL(String(u)); } catch (e) { return null; } }
+// file:// solo cuenta como app si está dentro del bundle local (dist/)
+function isLocalBundle(x) {
+  try {
+    const f = path.resolve(require('url').fileURLToPath(x));
+    return f === LOCAL_DIR || f.startsWith(LOCAL_DIR + path.sep);
+  } catch (e) { return false; }
+}
+// Origen de la app (para permisos): GitHub Pages del dueño o el bundle local
+function isTrustedUrl(u) {
+  const x = parseUrl(u);
+  if (!x) return false;
+  if (x.protocol === 'file:') return isLocalBundle(x);
+  return x.origin === TRUSTED_ORIGIN;
+}
+// URL que puede abrirse DENTRO de la ventana: solo la app (ruta /papuwhats-web/) o el bundle local
+function isAppUrl(u) {
+  const x = parseUrl(u);
+  if (!x) return false;
+  if (x.protocol === 'file:') return isLocalBundle(x);
+  return x.origin === TRUSTED_ORIGIN && (x.pathname === '/papuwhats-web' || x.pathname.startsWith('/papuwhats-web/'));
+}
+function openExternalSafe(u) {
+  const x = parseUrl(u);
+  if (x && (x.protocol === 'https:' || x.protocol === 'http:' || x.protocol === 'mailto:')) {
+    shell.openExternal(x.href).catch(() => {});
+  }
+}
 
 let mainWindow = null;
 let tray = null;
@@ -55,21 +90,38 @@ function createWindow() {
     mainWindow = null;
   });
 
-  // Conceder permisos automáticamente de notificaciones, micrófono y cámara
-  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
-    const allowed = ['media', 'notifications', 'microphone', 'camera'];
-    if (allowed.includes(permission)) {
-      return callback(true);
+  // Permisos (cámara, micrófono, notificaciones) SOLO para la propia app:
+  // la web oficial en GitHub Pages o el bundle local. Cualquier otro sitio queda denegado.
+  const allowed = ['media', 'notifications', 'microphone', 'camera'];
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    const url = (details && details.requestingUrl) || (webContents && webContents.getURL()) || '';
+    callback(isTrustedUrl(url) && allowed.includes(permission));
+  });
+  session.defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin) => {
+    return isTrustedUrl(requestingOrigin || (webContents && webContents.getURL()) || '');
+  });
+  session.defaultSession.setDevicePermissionHandler((details) => isTrustedUrl((details && details.origin) || ''));
+
+  // Navegación: la ventana solo muestra la app; los enlaces externos se abren en el navegador del sistema
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (!isAppUrl(url)) {
+      event.preventDefault();
+      openExternalSafe(url);
     }
-    callback(false);
+  });
+  mainWindow.webContents.on('will-redirect', (event, url) => {
+    if (!isAppUrl(url)) {
+      event.preventDefault();
+      openExternalSafe(url);
+    }
+  });
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isAppUrl(url)) return { action: 'allow' };
+    openExternalSafe(url);
+    return { action: 'deny' };
   });
 
-  session.defaultSession.setPermissionCheckHandler(() => true);
-  session.defaultSession.setDevicePermissionHandler(() => true);
-
   // Cargar URL en vivo (se actualiza solo) con fallback offline
-  const REMOTE_URL = 'https://lospapusxdd.github.io/papuwhats-web/';
-  const LOCAL_PATH = path.join(__dirname, '../dist/index.html');
 
   mainWindow.loadURL(REMOTE_URL).catch(() => {
     console.log('[PapuWhats] Sin conexión remota, cargando bundle local offline...');
