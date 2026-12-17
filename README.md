@@ -69,3 +69,12 @@ No necesitas descargar APK de fuentes desconocidas ni pagar tienda:
 - **Web Audio API** + **WebRTC** (Llamadas P2P reales)
 - **PapusBank API** (`https://papusbank.serveousercontent.com`)
 
+
+
+## Instaladores e integridad (SHA-256)
+
+`install.sh` (Linux) e `install.ps1` (Windows) comparan el SHA-256 del archivo descargado con el valor oficial del release antes de instalar; si no coincide, borran la descarga y no instalan nada. Los valores están en `SHA256SUMS.txt` (son los que GitHub publica en la página del release v1.0.0). **Al sacar un release nuevo**, actualiza la URL y el hash en los dos scripts y en `SHA256SUMS.txt`.
+
+## App de escritorio (Electron): permisos
+
+La ventana solo concede cámara, micrófono y notificaciones a la propia app (`https://lospapusxdd.github.io/papuwhats-web/` o el bundle local `dist/`). Cualquier enlace a otro sitio se abre en el navegador del sistema, no dentro de la app.

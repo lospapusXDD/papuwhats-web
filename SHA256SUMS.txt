@@ -1,0 +1,7 @@
+# SHA-256 de los archivos del release v1.0.0 (publicados por GitHub en la página del release).
+# install.sh e install.ps1 comparan la descarga contra estos valores antes de instalar.
+# Al publicar un release nuevo: actualiza aquí y en los dos scripts.
+e6263006b0fe91ad366220b5cb0b0ea4b7e1a3b02091528a29d95dd55c7b3745  PapuWhats-1.0.0-win.zip
+0cdf251fae68e99f99f93e377017600a49708c45b31d16c2859662916c0dd323  PapuWhats-1.0.0.AppImage
+ee4e59f9ced45f8457700f144b9ea37cac242dd78eb4f3fade3586417dda9416  PapuWhats-Setup-1.0.0.exe
+760337d268b1085251f25bfd686cb7d1c5cb78a9fbd079da4aefeab4038ca2b3  PapuWhats.apk

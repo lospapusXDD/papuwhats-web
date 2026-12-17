@@ -18,8 +18,29 @@ if [ "$PLATFORM" = "linux" ]; then
     mkdir -p "$INSTALL_DIR" "$DESKTOP_DIR" "$ICON_DIR"
 
     echo "⬇️  Descargando PapuWhats para Linux..."
-    curl -L --progress-bar -o "$INSTALL_DIR/papuwhats.AppImage" "https://github.com/lospapusXDD/papuwhats-web/releases/download/v1.0.0/PapuWhats-1.0.0.AppImage"
-    chmod +x "$INSTALL_DIR/papuwhats.AppImage"
+    # SHA-256 publicado por GitHub para el asset del release v1.0.0 (ver SHA256SUMS.txt).
+    # Si sacas un release nuevo, actualiza la URL y este hash.
+    APPIMAGE_URL="https://github.com/lospapusXDD/papuwhats-web/releases/download/v1.0.0/PapuWhats-1.0.0.AppImage"
+    APPIMAGE_SHA256="0cdf251fae68e99f99f93e377017600a49708c45b31d16c2859662916c0dd323"
+    TMP_FILE="$(mktemp "$INSTALL_DIR/.papuwhats.XXXXXX")"
+    trap 'rm -f "$TMP_FILE"' EXIT
+    curl -fL --progress-bar -o "$TMP_FILE" "$APPIMAGE_URL"
+
+    echo "🔐 Verificando integridad (SHA-256)..."
+    if command -v sha256sum >/dev/null 2>&1; then
+        GOT_SHA256="$(sha256sum "$TMP_FILE" | cut -d' ' -f1)"
+    else
+        GOT_SHA256="$(shasum -a 256 "$TMP_FILE" | cut -d' ' -f1)"
+    fi
+    if [ "$GOT_SHA256" != "$APPIMAGE_SHA256" ]; then
+        echo "❌ El archivo descargado no coincide con el oficial (SHA-256 distinto). No se instaló nada."
+        echo "   Esperado: $APPIMAGE_SHA256"
+        echo "   Obtenido: $GOT_SHA256"
+        exit 1
+    fi
+    mv -f "$TMP_FILE" "$INSTALL_DIR/papuwhats.AppImage"
+    trap - EXIT
+    chmod 755 "$INSTALL_DIR/papuwhats.AppImage"
 
     echo "🎨 Configurando icono..."
     curl -fsSL -o "$ICON_DIR/papuwhats.png" "https://raw.githubusercontent.com/lospapusXDD/papuwhats-web/main/icon-512.png" || true

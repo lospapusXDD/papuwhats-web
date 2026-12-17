@@ -13,10 +13,24 @@ Start-Sleep -Milliseconds 800
 $InstallDir = "$env:LOCALAPPDATA\PapuWhats"
 $ZipFile = "$env:TEMP\PapuWhats-1.0.0-win.zip"
 $Url = "https://github.com/lospapusXDD/papuwhats-web/releases/download/v1.0.0/PapuWhats-1.0.0-win.zip"
+# SHA-256 publicado por GitHub para el asset del release v1.0.0 (ver SHA256SUMS.txt).
+# Si sacas un release nuevo, actualiza la URL y este hash.
+$ExpectedSha256 = "e6263006b0fe91ad366220b5cb0b0ea4b7e1a3b02091528a29d95dd55c7b3745"
 
 # 2. Descarga del paquete
 Write-Host "⬇️  Descargando última versión de PapuWhats..." -ForegroundColor Yellow
 Invoke-WebRequest -Uri $Url -OutFile $ZipFile -UseBasicParsing
+
+# 2b. Verificación de integridad
+Write-Host "🔐 Verificando integridad (SHA-256)..." -ForegroundColor Yellow
+$GotSha256 = (Get-FileHash -Path $ZipFile -Algorithm SHA256).Hash.ToLower()
+if ($GotSha256 -ne $ExpectedSha256) {
+    Remove-Item -Path $ZipFile -Force -ErrorAction SilentlyContinue
+    Write-Host "❌ El archivo descargado no coincide con el oficial (SHA-256 distinto). No se instaló nada." -ForegroundColor Red
+    Write-Host "   Esperado: $ExpectedSha256" -ForegroundColor Red
+    Write-Host "   Obtenido: $GotSha256" -ForegroundColor Red
+    exit 1
+}
 
 # 3. Extracción
 Write-Host "📦 Extrayendo e instalando archivos..." -ForegroundColor Yellow
