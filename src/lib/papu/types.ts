@@ -11,7 +11,7 @@ export type Message = {
   id: string;
   author: "me" | "them";
   senderName?: string;
-  kind: "text" | "image" | "file" | "voice" | "call" | "video" | "poll" | "payment" | "reaction" | "vote" | "edit";
+  kind: "text" | "image" | "file" | "voice" | "call" | "video" | "poll" | "payment" | "reaction" | "vote" | "edit" | "system";
   body: string;
   createdAt: number;
   status: "sent" | "delivered" | "read";
@@ -45,6 +45,12 @@ export type Chat = {
   muted: boolean;
   messages: Message[];
   lastReadAt: number;
+  /** Texto bajo el nombre ("en línea", "últ. vez…", "5 miembros"). Sin definir = el de siempre. */
+  presenceText?: string;
+  /** Mi rol en un grupo del servidor. */
+  myRole?: "admin" | "member";
+  /** Mensajes sin leer que reporta el servidor (grupos). */
+  unread?: number;
 };
 
 export type Account = {
@@ -103,4 +109,11 @@ export type Story = {
   tone: Tone;
   text: string;
   minutesAgo: number;
+  /** Estados del servidor con foto o video (reto 2). */
+  mediaUrl?: string;
+  mediaMime?: string;
+  bg?: string;
+  mine?: boolean;
+  views?: number;
+  serverId?: string;
 };

@@ -172,7 +172,7 @@ export function sanitizeExtraFields(parsed: Record<string, unknown>) {
   return out;
 }
 
-const KNOWN_KINDS = new Set(["text", "image", "file", "voice", "call", "video", "poll", "payment", "reaction", "vote", "edit"]);
+const KNOWN_KINDS = new Set(["text", "image", "file", "voice", "call", "video", "poll", "payment", "reaction", "vote", "edit", "system"]);
 
 export function isKnownKind(kind: unknown): kind is Message["kind"] {
   return typeof kind === "string" && KNOWN_KINDS.has(kind);

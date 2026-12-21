@@ -23,6 +23,11 @@ import {
   Send,
   Smile,
   Square,
+  Star,
+  Pin,
+  Timer,
+  CalendarClock,
+  Flag,
   Trash2,
   Video,
   X,
@@ -36,6 +41,9 @@ import type { Message } from "@/lib/papu/types";
 import { Avatar } from "@/components/papu/avatar";
 import { canEdit, foldMessages, myReaction, pollTally, searchMessages, type FoldedChat } from "@/lib/papu/extras";
 import { PapuApi } from "@/lib/papu/api";
+import { Plus2, canUpload, isGroupChatId } from "@/lib/papu/plus2";
+import { loadChatExtras, notifyTyping, starKey, toggleStar, togglePinMessage, useLive } from "@/lib/papu/plus2-live";
+import { BlockedNotice, EphemeralBanner, EphemeralDialog, PinnedBar, ReportDialog, ScheduleDialog } from "@/components/papu/plus2";
 import {
   ChatSearchBar,
   EditBar,
@@ -101,6 +109,33 @@ export function Thread() {
   const matches = useMemo(() => (searchOpen ? searchMessages(folded.visible, searchQuery) : []), [folded.visible, searchOpen, searchQuery]);
   const currentMatch = matches.length ? matches[Math.min(searchIdx, matches.length - 1)] : null;
   const isDemo = !PapuApi.getToken();
+  const [ephOpen, setEphOpen] = useState(false);
+  const [schedOpen, setSchedOpen] = useState(false);
+  const [reportFor, setReportFor] = useState<{ nick: string; messageId?: string } | null>(null);
+  const groupTyping = useLive((s) => (activeChatId ? s.groupTyping[activeChatId] : undefined));
+  const pinsHere = useLive((s) => (activeChatId ? s.pins[activeChatId] : undefined));
+  const starredKeys = useLive((s) => s.starredKeys);
+  const isGroup = !!activeChatId && isGroupChatId(activeChatId);
+
+  useEffect(() => {
+    if (!activeChatId || isDemo) return;
+    void loadChatExtras(activeChatId, true);
+    const t = window.setInterval(() => void loadChatExtras(activeChatId), 15000);
+    return () => window.clearInterval(t);
+  }, [activeChatId, isDemo]);
+
+  /** Sube el archivo al servidor. null = usar el modo viejo (dentro del mensaje). */
+  async function uploadToServer(blob: Blob, name: string): Promise<{ url: string } | { error: string } | null> {
+    if (isDemo || !activeChatId || activeChatId === "valeria" || activeChatId === "mateo") return null;
+    if (!canUpload(blob.type, blob.size)) {
+      if (blob.size > 15 * 1024 * 1024) return { error: "El archivo pesa más de 15 MB." };
+      return null;
+    }
+    const r = await Plus2.upload(blob, name);
+    if (r.ok) return { url: r.data.url };
+    if (r.notReady) return null;
+    return { error: r.error };
+  }
 
   useEffect(() => {
     setText("");
@@ -175,6 +210,22 @@ export function Thread() {
     if (!file) return;
     setNotice("");
     try {
+      const up = await uploadToServer(file, file.name);
+      if (up && "error" in up) {
+        setNotice(up.error);
+        return;
+      }
+      if (up) {
+        const kind = file.type.startsWith("image/") ? "image" : file.type.startsWith("video/") ? "video" : file.type.startsWith("audio/") ? "voice" : "file";
+        sendMedia({
+          kind,
+          body: kind === "image" ? "Imagen" : file.name,
+          mediaUrl: up.url,
+          mediaName: kind === "file" ? `${file.name} · ${formatBytes(file.size)}` : file.name,
+          ...(kind === "voice" ? { durationMs: 0 } : {}),
+        });
+        return;
+      }
       if (file.type.startsWith("image/")) {
         const mediaUrl = await fileToImageUrl(file);
         sendMedia({ kind: "image", body: "Imagen", mediaUrl, mediaName: file.name });
@@ -267,8 +318,14 @@ export function Thread() {
     if (!current) return;
     const blob = await current.stop();
     if (!blob) return;
-    const mediaUrl = await blobToDataUrl(blob);
-    sendMedia({ kind: "voice", body: "Nota de voz", mediaUrl, durationMs: Math.max(Date.now() - startedAt.current, 600) });
+    const durationMs = Math.max(Date.now() - startedAt.current, 600);
+    const up = await uploadToServer(blob, "nota-de-voz." + (blob.type.includes("mp4") ? "m4a" : blob.type.includes("ogg") ? "ogg" : "webm"));
+    if (up && "error" in up) {
+      setNotice(up.error);
+      return;
+    }
+    const mediaUrl = up ? up.url : await blobToDataUrl(blob);
+    sendMedia({ kind: "voice", body: "Nota de voz", mediaUrl, durationMs });
   }
 
   function cancelRecording() {
@@ -297,16 +354,24 @@ export function Thread() {
           <span className="min-w-0">
             <span className="block truncate font-semibold">{chat.title}</span>
             <span className={cn("block truncate text-xs", chat.presence === "online" ? "text-amber" : "text-mute")}>
-              {typingId === chat.id ? "escribiendo…" : presenceLabel(chat)}
+              {typingId === chat.id
+                ? "escribiendo…"
+                : groupTyping && groupTyping.length
+                  ? groupTyping.slice(0, 2).join(", ") + (groupTyping.length > 2 ? " y otros" : "") + (groupTyping.length > 1 ? " están escribiendo…" : " está escribiendo…")
+                  : presenceLabel(chat)}
             </span>
           </span>
         </button>
-        <button type="button" className="inline-flex size-11 items-center justify-center rounded-full text-bone-dim hover:text-bone" aria-label="Llamada de voz" onClick={() => startOutgoing(chat.id, "voice")}>
-          <Phone className="size-5" />
-        </button>
-        <button type="button" className="inline-flex size-11 items-center justify-center rounded-full text-bone-dim hover:text-bone" aria-label="Videollamada" onClick={() => startOutgoing(chat.id, "video")}>
-          <Video className="size-5" />
-        </button>
+        {!isGroup ? (
+          <>
+            <button type="button" className="inline-flex size-11 items-center justify-center rounded-full text-bone-dim hover:text-bone" aria-label="Llamada de voz" onClick={() => startOutgoing(chat.id, "voice")}>
+              <Phone className="size-5" />
+            </button>
+            <button type="button" className="inline-flex size-11 items-center justify-center rounded-full text-bone-dim hover:text-bone" aria-label="Videollamada" onClick={() => startOutgoing(chat.id, "video")}>
+              <Video className="size-5" />
+            </button>
+          </>
+        ) : null}
         <div className="relative">
           <button
             type="button"
@@ -322,7 +387,14 @@ export function Thread() {
               <MenuItem label="Buscar en el chat" icon={<Search className="size-4 text-amber" />} onClick={() => { setSearchOpen(true); setMenu(false); }} />
               <MenuItem label={chat.pinned ? "Quitar fijado" : "Fijar chat"} onClick={() => { togglePin(chat.id); setMenu(false); }} />
               <MenuItem label={chat.muted ? "Activar sonido" : "Silenciar"} onClick={() => { toggleMute(chat.id); setMenu(false); }} />
-              <MenuItem label="Probar llamada entrante" onClick={() => { startIncoming(chat.id); setMenu(false); }} />
+              {!isDemo ? (
+                <>
+                  <MenuItem label="Mensajes temporales" icon={<Timer className="size-4 text-amber" />} onClick={() => { setEphOpen(true); setMenu(false); }} />
+                  <MenuItem label="Mensajes programados" icon={<CalendarClock className="size-4 text-amber" />} onClick={() => { setSchedOpen(true); setMenu(false); }} />
+                  {!isGroup ? <MenuItem label="Reportar" icon={<Flag className="size-4 text-clay-bright" />} onClick={() => { setReportFor({ nick: chat.id }); setMenu(false); }} /> : null}
+                </>
+              ) : null}
+              {!isGroup ? <MenuItem label="Probar llamada entrante" onClick={() => { startIncoming(chat.id); setMenu(false); }} /> : null}
             </div>
           ) : null}
         </div>
@@ -343,8 +415,20 @@ export function Thread() {
         />
       ) : null}
 
+      {!isDemo ? (
+        <PinnedBar
+          chatId={chat.id}
+          onJump={(id) => {
+            const node = document.getElementById("msg-" + id);
+            if (node) node.scrollIntoView({ block: "center", behavior: "smooth" });
+            else setNotice("Ese mensaje fijado es más viejo que los que se ven aquí.");
+          }}
+        />
+      ) : null}
+
       <div ref={scroller} className="thread-bg min-h-0 flex-1 overflow-y-auto px-3 py-4 md:px-8">
         <div className="mx-auto flex max-w-3xl flex-col gap-2">
+          {!isDemo ? <EphemeralBanner chatId={chat.id} onOpen={() => setEphOpen(true)} /> : null}
           {folded.visible.map((message, index) => {
             const prev = folded.visible[index - 1];
             const showDay = !prev || dayLabel(prev.createdAt) !== dayLabel(message.createdAt);
@@ -353,6 +437,9 @@ export function Thread() {
                 {showDay ? (
                   <p className="mx-auto my-3 w-fit rounded-full bg-panel px-3 py-1 text-xs text-bone-dim">{dayLabel(message.createdAt)}</p>
                 ) : null}
+                {message.kind === "system" ? (
+                  <p className="mx-auto my-1 w-fit max-w-[90%] rounded-full bg-panel px-3 py-1 text-center text-xs text-bone-dim">{message.body}</p>
+                ) : (
                 <Bubble
                   message={message}
                   mine={message.author === "me"}
@@ -367,7 +454,10 @@ export function Thread() {
                   current={currentMatch === message.id}
                   onToggleReaction={(emoji) => toggleReaction(message.id, emoji)}
                   onVote={(option) => vote(message.id, option)}
+                  starred={!!starredKeys[starKey(chat.id, message.id)]}
+                  pinned={!!pinsHere?.some((p) => String(p.message_id) === message.id)}
                 />
+                )}
               </div>
             );
           })}
@@ -416,6 +506,40 @@ export function Thread() {
               Editar
             </button>
           ) : null}
+          {!isDemo && /^\d+$/.test(selectedMsg.id) ? (
+            <>
+              <button
+                type="button"
+                className="inline-flex h-10 items-center gap-2 rounded-full px-3 text-sm text-bone"
+                onClick={() => {
+                  const id = selectedMsg.id;
+                  setSelected(null);
+                  void toggleStar(chat.id, id).then((err) => setNotice(err || ""));
+                }}
+              >
+                <Star className={cn("size-4", starredKeys[starKey(chat.id, selectedMsg.id)] && "fill-amber text-amber")} aria-hidden="true" />
+                {starredKeys[starKey(chat.id, selectedMsg.id)] ? "Quitar destacado" : "Destacar"}
+              </button>
+              <button
+                type="button"
+                className="inline-flex h-10 items-center gap-2 rounded-full px-3 text-sm text-bone"
+                onClick={() => {
+                  const id = selectedMsg.id;
+                  setSelected(null);
+                  void togglePinMessage(chat.id, id).then((err) => setNotice(err || ""));
+                }}
+              >
+                <Pin className="size-4" aria-hidden="true" />
+                {pinsHere?.some((p) => String(p.message_id) === selectedMsg.id) ? "Desfijar" : "Fijar"}
+              </button>
+              {selectedMsg.author !== "me" && selectedMsg.senderName ? (
+                <button type="button" className="inline-flex h-10 items-center gap-2 rounded-full px-3 text-sm text-clay-bright" onClick={() => { setReportFor({ nick: selectedMsg.senderName!, messageId: selectedMsg.id }); setSelected(null); }}>
+                  <Flag className="size-4" aria-hidden="true" />
+                  Reportar
+                </button>
+              ) : null}
+            </>
+          ) : null}
           <button type="button" className="inline-flex h-10 items-center gap-2 rounded-full px-3 text-sm text-clay-bright" onClick={() => { deleteMessage(chat.id, selected); setSelected(null); }}>
             <Trash2 className="size-4" aria-hidden="true" />
             Eliminar
@@ -446,6 +570,7 @@ export function Thread() {
             </button>
           </div>
         ) : null}
+        {!isDemo ? <BlockedNotice chat={chat} /> : null}
         {notice ? <p className="mx-auto mb-2 max-w-3xl text-sm text-clay-bright">{notice}</p> : null}
         <div className="mx-auto flex max-w-3xl items-end gap-2">
           {recording ? (
@@ -474,6 +599,7 @@ export function Thread() {
                     <MenuItem label="Archivo" icon={<FileText className="size-4 text-amber" />} onClick={() => { setAttach(false); fileRef.current?.click(); }} />
                     <MenuItem label="Cámara" icon={<Camera className="size-4 text-amber" />} onClick={() => { setAttach(false); cameraRef.current?.click(); }} />
                     <MenuItem label="Encuesta" icon={<BarChart3 className="size-4 text-amber" />} onClick={() => { setAttach(false); setPollOpen(true); }} />
+                    {!isDemo ? <MenuItem label="Programar mensaje" icon={<CalendarClock className="size-4 text-amber" />} onClick={() => { setAttach(false); setSchedOpen(true); }} /> : null}
                     {chat.kind === "dm" ? (
                       <MenuItem label="Enviar PPC" icon={<Coins className="size-4 text-amber" />} onClick={() => { setAttach(false); setPayOpen(true); }} />
                     ) : null}
@@ -498,7 +624,10 @@ export function Thread() {
                 rows={1}
                 placeholder="Escribe un mensaje"
                 aria-label="Mensaje"
-                onChange={(event) => setText(event.target.value)}
+                onChange={(event) => {
+                  setText(event.target.value);
+                  if (event.target.value.trim() && !isDemo) notifyTyping(chat.id);
+                }}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                     event.preventDefault();
@@ -543,6 +672,19 @@ export function Thread() {
         />
       </footer>
       {pollOpen ? <PollComposer onCreate={createPoll} onClose={() => setPollOpen(false)} /> : null}
+      {ephOpen ? <EphemeralDialog chat={chat} onClose={() => setEphOpen(false)} /> : null}
+      {schedOpen ? (
+        <ScheduleDialog
+          chat={chat}
+          initialText={text}
+          onClose={() => setSchedOpen(false)}
+          onScheduled={() => {
+            setText("");
+            setNotice("Mensaje programado ✅");
+          }}
+        />
+      ) : null}
+      {reportFor ? <ReportDialog nick={reportFor.nick} messageId={reportFor.messageId} onClose={() => setReportFor(null)} /> : null}
       {payOpen ? <PaymentComposer to={chat.title} onSend={sendPayment} onClose={() => setPayOpen(false)} /> : null}
       {reactFor ? (
         <div className="fixed inset-0 z-40 flex items-end justify-center bg-ink/70 p-3 sm:items-center" onClick={() => setReactFor(null)} role="presentation">
@@ -608,7 +750,11 @@ function Bubble({
   current,
   onToggleReaction,
   onVote,
+  starred,
+  pinned,
 }: {
+  starred?: boolean;
+  pinned?: boolean;
   message: Message;
   mine: boolean;
   quoted?: Message;
@@ -723,6 +869,8 @@ function Bubble({
         {message.kind === "text" ? <FormattedText text={message.body} highlight={highlight} /> : null}
         <ReactionChips reactions={folded.reactions.get(message.id) ?? []} onToggle={onToggleReaction} />
         <span className="mt-1 flex items-center justify-end gap-1 text-xs text-bone-dim tabular-nums">
+          {pinned ? <Pin className="size-3 text-amber" aria-label="Fijado" /> : null}
+          {starred ? <Star className="size-3 fill-amber text-amber" aria-label="Destacado" /> : null}
           {edited ? <span className="italic">editado</span> : null}
           {clock(message.createdAt)}
           {mine && message.kind !== "call" ? (

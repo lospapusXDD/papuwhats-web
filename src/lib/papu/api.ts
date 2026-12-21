@@ -3,7 +3,7 @@
  * Conecta el frontend de PapuWhats directamente con el backend de PapusBank.
  */
 
-function getBaseUrl(): string {
+export function getBaseUrl(): string {
   if (typeof window === "undefined") return "http://127.0.0.1:3001";
   if (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1" || window.location.hostname.startsWith("192.168.")) {
     return "";

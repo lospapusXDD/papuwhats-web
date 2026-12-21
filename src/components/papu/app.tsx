@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { AuthScreen } from "@/components/papu/auth-screen";
 import { Messenger } from "@/components/papu/messenger";
 import { usePapu } from "@/lib/papu/store";
+import { startLive } from "@/lib/papu/plus2-live";
 
 export function PapuRoot() {
   const sessionUserId = usePapu((s) => s.sessionUserId);
@@ -11,6 +12,7 @@ export function PapuRoot() {
     const finish = () => setHydrated(true);
     const unsub = usePapu.persist.onFinishHydration(finish);
     void usePapu.persist.rehydrate();
+    startLive();
     return unsub;
   }, []);
 

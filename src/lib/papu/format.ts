@@ -53,10 +53,12 @@ export function lastMessage(chat: Chat) {
 }
 
 export function unreadCount(chat: Chat) {
+  if (chat.messages.length === 0 && chat.unread) return chat.unread;
   return chat.messages.filter((m) => m.author === "them" && m.createdAt > chat.lastReadAt && !CONTROL.has(m.kind)).length;
 }
 
 export function presenceLabel(chat: Chat) {
+  if (chat.presenceText !== undefined) return chat.presenceText;
   if (chat.kind === "group") {
     return chat.members.map((m) => m.name.split(" ")[0]).join(", ");
   }

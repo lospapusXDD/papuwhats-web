@@ -8,10 +8,68 @@ import { initCallPeer, cleanupCall, setLocalAudioMuted, setLocalCameraEnabled } 
 import { notifyUser } from "@/lib/papu/notify";
 import { isControl, isKnownKind, kindPreview, sanitizeExtraFields } from "@/lib/papu/extras";
 import type { Account, AppView, Chat, LiveCall, Message, PendingAuth, Tone, UserData } from "@/lib/papu/types";
+import { Plus2, groupChatId, groupIdOf, isGroupChatId, resolveMediaUrl, type ApiGroup } from "@/lib/papu/plus2";
 
 const lastSeenConvs = new Map<string, number>();
 const lastSeenIncomingReqs = new Set<string>();
 const lastSeenFriends = new Set<string>();
+const lastSeenGroups = new Map<string, number>();
+// Grupos del servidor: se piden cada 5 s (y cada 60 s si la ruta aún no existe)
+let groupsCache: ApiGroup[] | null = null;
+let groupsAt = 0;
+let groupsNotReady = false;
+const groupReadMarks = new Map<number, number>();
+
+/** Envía el texto crudo (texto o JSON {kind,...}) al DM o al grupo. */
+async function apiSend(chatId: string, payload: string): Promise<{ id: number | string } | null> {
+  if (isGroupChatId(chatId)) {
+    const gid = groupIdOf(chatId);
+    if (!gid) return null;
+    const r = await Plus2.sendGroupMessage(gid, payload);
+    return r.ok && r.data && r.data.id != null ? { id: r.data.id } : null;
+  }
+  return await PapuApi.sendMessage(chatId, payload);
+}
+
+/** Trae los mensajes de un DM o de un grupo, ya convertidos. */
+async function fetchChatMessages(chatId: string, myNick: string): Promise<Message[] | null> {
+  if (isGroupChatId(chatId)) {
+    const gid = groupIdOf(chatId);
+    if (!gid) return null;
+    const r = await Plus2.groupMessages(gid);
+    if (!r.ok) return null;
+    const maxId = r.data.reduce((m, x) => Math.max(m, Number(x.id) || 0), 0);
+    if (maxId > (groupReadMarks.get(gid) || 0)) {
+      groupReadMarks.set(gid, maxId);
+      void Plus2.markGroupRead(gid, maxId);
+    }
+    return r.data.map((m) => parseApiMessage({ ...m, to_nick: "", read: false }, myNick));
+  }
+  const apiMsgs = await PapuApi.getMessages(chatId);
+  return apiMsgs.map((m) => parseApiMessage(m, myNick));
+}
+
+function groupToChat(g: ApiGroup, existing: Chat | undefined): Chat {
+  const id = groupChatId(g.id);
+  const tone = existing?.tone || nickToTone(id);
+  const count = Number(g.members_count) || existing?.members.length || 0;
+  return {
+    id,
+    title: String(g.name || "Grupo").slice(0, 60),
+    kind: "group",
+    tone,
+    presence: "away",
+    pinned: existing ? existing.pinned : false,
+    muted: existing ? existing.muted : false,
+    about: g.about ? String(g.about).slice(0, 200) : "Grupo de PapuWhats",
+    members: existing?.members ?? [],
+    messages: existing ? existing.messages : [],
+    lastReadAt: existing ? existing.lastReadAt : 0,
+    presenceText: count ? count + " miembros" : "Grupo",
+    myRole: g.role === "admin" ? "admin" : "member",
+    unread: Number(g.unread_count) || 0,
+  };
+}
 
 type PapuState = {
   accounts: Account[];
@@ -129,7 +187,8 @@ export function parseApiMessage(m: ApiMessage, myNick: string): Message {
         kind = parsed.kind;
         extra = sanitizeExtraFields(parsed);
         body = (typeof parsed.body === "string" ? parsed.body : "") || (kind === "voice" ? "Nota de voz" : kind === "image" ? "Imagen" : "");
-        mediaUrl = parsed.mediaUrl;
+        if (kind === "system") body = String(parsed.text ?? parsed.body ?? "").slice(0, 300);
+        mediaUrl = resolveMediaUrl(parsed.mediaUrl);
         mediaName = parsed.mediaName;
         durationMs = parsed.durationMs;
         callKind = parsed.callKind;
@@ -426,6 +485,7 @@ export const usePapu = create<PapuState>()(
 
       openChat: (id) => {
         const now = Date.now();
+        if (isGroupChatId(id) && !current(get)?.data.chats.some((c) => c.id === id)) return;
         patchUser(set, get, (data) => {
           const exists = data.chats.some((c) => c.id === id);
           const tone = nickToTone(id);
@@ -463,10 +523,9 @@ export const usePapu = create<PapuState>()(
         const token = PapuApi.getToken();
         if (token && id !== "valeria" && id !== "mateo") {
           void (async () => {
-            const apiMsgs = await PapuApi.getMessages(id);
-            if (apiMsgs && apiMsgs.length > 0) {
-              const myNick = get().sessionUserId || "";
-              const formattedMsgs: Message[] = apiMsgs.map((m) => parseApiMessage(m, myNick));
+            const myNick = get().sessionUserId || "";
+            const formattedMsgs = await fetchChatMessages(id, myNick);
+            if (formattedMsgs && formattedMsgs.length > 0) {
               patchUser(set, get, (data) => ({
                 ...data,
                 chats: data.chats.map((c) => (c.id === id ? { ...c, messages: formattedMsgs, lastReadAt: Date.now() } : c)),
@@ -539,7 +598,7 @@ export const usePapu = create<PapuState>()(
         // Enviar a la base de datos de PapusBank
         const token = PapuApi.getToken();
         if (token) {
-          const apiMsg = await PapuApi.sendMessage(chatId, clean);
+          const apiMsg = await apiSend(chatId, clean);
           if (apiMsg) {
             patchUser(set, get, (data) => ({
               ...data,
@@ -590,6 +649,7 @@ export const usePapu = create<PapuState>()(
         const tempId = uid("m");
         const message: Message = {
           ...input,
+          mediaUrl: resolveMediaUrl(input.mediaUrl) ?? input.mediaUrl,
           id: tempId,
           author: "me",
           createdAt: Date.now(),
@@ -614,7 +674,7 @@ export const usePapu = create<PapuState>()(
             durationMs: input.durationMs,
             replyId,
           });
-          const apiMsg = await PapuApi.sendMessage(chatId, payload);
+          const apiMsg = await apiSend(chatId, payload);
           if (apiMsg) {
             patchUser(set, get, (data) => ({
               ...data,
@@ -665,7 +725,7 @@ export const usePapu = create<PapuState>()(
           if (input[key] !== undefined) payload[key] = input[key];
         }
         if (replyId) payload.replyId = replyId;
-        const apiMsg = await PapuApi.sendMessage(chatId, JSON.stringify(payload));
+        const apiMsg = await apiSend(chatId, JSON.stringify(payload));
         if (!apiMsg) {
           // No llegó al servidor: lo quitamos para no mostrar algo que el otro no ve.
           patchUser(set, get, (data) => ({
@@ -727,7 +787,9 @@ export const usePapu = create<PapuState>()(
       deleteMessage: async (chatId, messageId) => {
         const token = PapuApi.getToken();
         if (token) {
-          void PapuApi.deleteMessage(messageId);
+          const gid = isGroupChatId(chatId) ? groupIdOf(chatId) : null;
+          if (gid) void Plus2.deleteGroupMessage(gid, messageId);
+          else void PapuApi.deleteMessage(messageId);
         }
         patchUser(set, get, (data) => ({
           ...data,
@@ -736,6 +798,7 @@ export const usePapu = create<PapuState>()(
       },
 
       startOutgoing: async (chatId, kind) => {
+        if (isGroupChatId(chatId)) return;
         stopRing();
         cleanupCall();
         const token = PapuApi.getToken();
@@ -987,6 +1050,18 @@ export const usePapu = create<PapuState>()(
             });
           }
 
+          const nowMs = Date.now();
+          if (nowMs - groupsAt > (groupsNotReady ? 60000 : 5000)) {
+            groupsAt = nowMs;
+            const gr = await Plus2.groups();
+            if (gr.ok) {
+              groupsCache = gr.data.filter((g) => g && Number.isInteger(Number(g.id)) && Number(g.id) > 0);
+              groupsNotReady = false;
+            } else if (gr.notReady) {
+              groupsNotReady = true;
+            }
+          }
+
           const contactNicks = new Set<string>();
           convs.forEach((c) => contactNicks.add(c.contact));
           friendsData.friends.forEach((f) => contactNicks.add(f.friend_nick));
@@ -1003,7 +1078,8 @@ export const usePapu = create<PapuState>()(
                 title: nick,
                 kind: "dm",
                 tone,
-                presence: "online",
+                presence: existing?.presence ?? "online",
+                presenceText: existing?.presenceText,
                 pinned: existing ? existing.pinned : false,
                 muted: existing ? existing.muted : false,
                 about: "Usuario de PapusBank",
@@ -1013,10 +1089,28 @@ export const usePapu = create<PapuState>()(
               };
             });
 
+            const groupChats: Chat[] = groupsCache
+              ? groupsCache.map((g) => groupToChat(g, existingMap.get(groupChatId(g.id))))
+              : data.chats.filter((c) => isGroupChatId(c.id));
+            const merged = nextChats.concat(groupChats);
+
             return {
               ...data,
-              chats: nextChats.length > 0 ? nextChats : data.chats,
+              chats: merged.length > 0 ? merged : data.chats,
             };
+          });
+
+          // Avisos de mensajes nuevos en grupos (fuera del chat abierto y sin silenciar)
+          (groupsCache || []).forEach((g) => {
+            const cid = groupChatId(g.id);
+            const lastAt = g.last_message_at ? new Date(g.last_message_at).getTime() : 0;
+            const prevAt = lastSeenGroups.get(cid) || 0;
+            const chatState = current(get)?.data.chats.find((c) => c.id === cid);
+            if (cid !== activeChat && (Number(g.unread_count) || 0) > 0 && lastAt > prevAt && prevAt > 0 && !chatState?.muted) {
+              if (soundOn(get)) playReceive();
+              void notifyUser("👥 " + String(g.name || "Grupo"), { body: "Nuevo mensaje en el grupo", tag: "grp-" + g.id });
+            }
+            lastSeenGroups.set(cid, lastAt);
           });
 
           // Notificar mensajes nuevos de otros contactos en segundo plano con vista previa
@@ -1048,9 +1142,8 @@ export const usePapu = create<PapuState>()(
 
           // Si hay chat activo, traer los mensajes de inmediato
           if (activeChat && activeChat !== "valeria" && activeChat !== "mateo") {
-            const apiMsgs = await PapuApi.getMessages(activeChat);
-            if (apiMsgs && apiMsgs.length > 0) {
-              const formattedMsgs: Message[] = apiMsgs.map((m) => parseApiMessage(m, myNick));
+            const formattedMsgs = await fetchChatMessages(activeChat, myNick);
+            if (formattedMsgs && formattedMsgs.length > 0) {
 
               const curChat = current(get)?.data.chats.find((c) => c.id === activeChat);
               const prevMsgCount = curChat?.messages.length || 0;

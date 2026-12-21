@@ -8,6 +8,9 @@ import { PapuApi } from "@/lib/papu/api";
 import { notifyUser, requestNotificationPermission } from "@/lib/papu/notify";
 import type { Story, Tone } from "@/lib/papu/types";
 import { Avatar } from "@/components/papu/avatar";
+import { DmSafety, GroupInfo, Plus2Settings, Sheet } from "@/components/papu/plus2";
+import { Plus2, canUpload, isGroupChatId, resolveMediaUrl, type ApiStatus } from "@/lib/papu/plus2";
+import { Eye, ImagePlus, Trash2 } from "lucide-react";
 
 function useSession() {
   const sessionUserId = usePapu((s) => s.sessionUserId);
@@ -21,7 +24,10 @@ export function Updates() {
   const setMyStatus = usePapu((s) => s.setMyStatus);
   const [draft, setDraft] = useState("");
   const [open, setOpen] = useState<number | null>(null);
-  const [apiStatuses, setApiStatuses] = useState<Array<{ id: number | string; nick: string; text: string; created_at: string }>>([]);
+  const [apiStatuses, setApiStatuses] = useState<ApiStatus[]>([]);
+  const [photo, setPhoto] = useState<File | null>(null);
+  const [photoPreview, setPhotoPreview] = useState<string | null>(null);
+  const [statusError, setStatusError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   const currentNick = (sessionUserId && sessionUserId !== "demo") ? sessionUserId : (typeof window !== "undefined" ? localStorage.getItem("papuwhats_nick") : null);
@@ -30,7 +36,14 @@ export function Updates() {
     const fetchStatuses = () => {
       void PapuApi.getStatuses().then((res) => {
         if (Array.isArray(res)) {
-          setApiStatuses(res);
+          // Los estados duran 24 h aunque el servidor tarde en borrarlos
+          const now = Date.now();
+          setApiStatuses(
+            (res as ApiStatus[]).filter((s) => {
+              const exp = s.expires_at ? new Date(s.expires_at).getTime() : new Date(s.created_at).getTime() + 864e5;
+              return !Number.isFinite(exp) || exp > now;
+            }),
+          );
         }
       });
     };
@@ -47,21 +60,55 @@ export function Updates() {
       return mine ? [mine, ...STORIES] : STORIES;
     }
 
-    return apiStatuses.map((s) => ({
-      id: String(s.id),
-      name: (currentNick && s.nick.toLowerCase() === currentNick.toLowerCase()) ? "Tú" : s.nick,
-      tone: nickToTone(s.nick),
-      text: s.text,
-      minutesAgo: Math.max(1, Math.round((Date.now() - new Date(s.created_at).getTime()) / 60000)),
-    }));
+    return apiStatuses.map((s) => {
+      const mine = !!(currentNick && s.nick.toLowerCase() === currentNick.toLowerCase());
+      return {
+        id: String(s.id),
+        serverId: String(s.id),
+        name: mine ? "Tú" : s.nick,
+        tone: nickToTone(s.nick),
+        text: s.text,
+        minutesAgo: Math.max(1, Math.round((Date.now() - new Date(s.created_at).getTime()) / 60000)),
+        mediaUrl: resolveMediaUrl(s.media_url ?? undefined),
+        mediaMime: s.media_mime ?? undefined,
+        bg: typeof s.bg_color === "string" && /^#[0-9a-fA-F]{6}$/.test(s.bg_color) ? s.bg_color : undefined,
+        mine,
+        views: typeof s.views_count === "number" ? s.views_count : undefined,
+      };
+    });
   }, [apiStatuses, data?.myStatus, account?.name, currentNick]);
 
   async function handlePublish(event: React.FormEvent) {
     event.preventDefault();
     const clean = draft.trim();
-    if (!clean || submitting) return;
+    if ((!clean && !photo) || submitting) return;
     setSubmitting(true);
-    setMyStatus(clean);
+    setStatusError("");
+
+    if (PapuApi.getToken() && photo) {
+      // Estado con foto o video: primero se sube el archivo
+      const up = await Plus2.upload(photo, photo.name);
+      if (!up.ok) {
+        setStatusError(up.error);
+        setSubmitting(false);
+        return;
+      }
+      const r = await Plus2.postStatus(clean, up.data.id);
+      if (!r.ok) {
+        setStatusError(r.error);
+        setSubmitting(false);
+        return;
+      }
+      setPhoto(null);
+      if (photoPreview) URL.revokeObjectURL(photoPreview);
+      setPhotoPreview(null);
+      setDraft("");
+      setSubmitting(false);
+      const res = await PapuApi.getStatuses();
+      if (Array.isArray(res)) setApiStatuses(res as ApiStatus[]);
+      return;
+    }
+    if (clean) setMyStatus(clean);
 
     if (PapuApi.getToken()) {
       const res = await PapuApi.postStatus(clean);
@@ -113,9 +160,55 @@ export function Updates() {
           placeholder="¿Qué estás pensando?"
           className="mt-2 w-full resize-none bg-transparent text-base text-bone outline-none placeholder:text-mute"
         />
+        {photoPreview ? (
+          <div className="relative mt-2 w-fit">
+            {photo?.type.startsWith("video/") ? (
+              <video src={photoPreview} className="max-h-40 rounded-xl" muted playsInline />
+            ) : (
+              <img src={photoPreview} alt="Vista previa" className="max-h-40 rounded-xl" />
+            )}
+            <button
+              type="button"
+              aria-label="Quitar foto"
+              className="absolute right-1 top-1 inline-flex size-7 items-center justify-center rounded-full bg-ink/80"
+              onClick={() => {
+                if (photoPreview) URL.revokeObjectURL(photoPreview);
+                setPhoto(null);
+                setPhotoPreview(null);
+              }}
+            >
+              <X className="size-4" />
+            </button>
+          </div>
+        ) : null}
+        {statusError ? <p className="mt-2 text-sm text-clay-bright">{statusError}</p> : null}
+        {PapuApi.getToken() ? (
+          <label className="mt-2 mr-2 inline-flex h-10 cursor-pointer items-center gap-2 rounded-full border border-line px-4 text-sm text-bone-dim hover:border-amber">
+            <ImagePlus className="size-4 text-amber" aria-hidden="true" />
+            Foto o video
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm"
+              className="hidden"
+              onChange={(event) => {
+                const f = event.target.files?.[0];
+                event.target.value = "";
+                if (!f) return;
+                if (!canUpload(f.type, f.size)) {
+                  setStatusError(f.size > 15 * 1024 * 1024 ? "El archivo pesa más de 15 MB." : "Ese tipo de archivo no se puede usar en un estado.");
+                  return;
+                }
+                setStatusError("");
+                if (photoPreview) URL.revokeObjectURL(photoPreview);
+                setPhoto(f);
+                setPhotoPreview(URL.createObjectURL(f));
+              }}
+            />
+          </label>
+        ) : null}
         <button
           type="submit"
-          disabled={submitting || !draft.trim()}
+          disabled={submitting || (!draft.trim() && !photo)}
           className="mt-2 h-10 rounded-full bg-amber px-4 text-sm font-semibold text-ink active:scale-[0.96] disabled:opacity-50 cursor-pointer"
         >
           {submitting ? "Publicando…" : "Publicar"}
@@ -156,15 +249,23 @@ function StoryView({
   onIndex: (index: number) => void;
 }) {
   const story = stories[index];
+  const [viewers, setViewers] = useState<Array<{ nick: string; viewed_at: string }> | null>(null);
+  const [paused, setPaused] = useState(false);
   useEffect(() => {
+    setViewers(null);
+    setPaused(false);
+    if (story?.serverId && !story.mine && PapuApi.getToken()) void Plus2.viewStatus(story.serverId);
+  }, [story?.serverId, story?.mine]);
+  useEffect(() => {
+    if (paused) return;
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (reduce) return;
     const timer = window.setTimeout(() => {
       if (index + 1 < stories.length) onIndex(index + 1);
       else onClose();
-    }, 6000);
+    }, story?.mediaMime?.startsWith("video/") ? 15000 : 6000);
     return () => window.clearTimeout(timer);
-  }, [index, onClose, onIndex, stories.length]);
+  }, [index, onClose, onIndex, stories.length, paused, story?.mediaMime]);
 
   if (!story) return null;
   const wash: Record<Tone, string> = {
@@ -175,7 +276,7 @@ function StoryView({
   };
 
   return (
-    <div className={cn("fixed inset-0 z-40 flex flex-col px-5 py-6", wash[story.tone])}>
+    <div className={cn("fixed inset-0 z-40 flex flex-col px-5 py-6", story.mediaUrl ? "bg-black text-bone" : wash[story.tone])} style={story.bg && !story.mediaUrl ? { background: story.bg } : undefined}>
       <div className="flex gap-1">
         {stories.map((item, itemIndex) => (
           <span key={item.id} className="h-1 flex-1 overflow-hidden rounded-full bg-ink/30">
@@ -200,8 +301,61 @@ function StoryView({
           } else if (index > 0) onIndex(index - 1);
         }}
       >
-        <span className="font-display text-4xl leading-tight text-balance">{story.text}</span>
+        {story.mediaUrl ? (
+          <span className="flex w-full flex-col items-center gap-4">
+            {story.mediaMime?.startsWith("video/") ? (
+              <video src={story.mediaUrl} autoPlay playsInline className="max-h-[65vh] max-w-full rounded-2xl" />
+            ) : (
+              <img src={story.mediaUrl} alt={story.text || "Estado"} className="max-h-[65vh] max-w-full rounded-2xl object-contain" />
+            )}
+            {story.text ? <span className="text-center text-lg text-balance">{story.text}</span> : null}
+          </span>
+        ) : (
+          <span className="font-display text-4xl leading-tight text-balance">{story.text}</span>
+        )}
       </button>
+      {story.mine && story.serverId && PapuApi.getToken() ? (
+        <div className="flex items-center justify-center gap-3 pt-3">
+          <button
+            type="button"
+            className="inline-flex h-10 items-center gap-2 rounded-full bg-ink/40 px-4 text-sm"
+            onClick={async () => {
+              setPaused(true);
+              const r = await Plus2.statusViews(story.serverId!);
+              setViewers(r.ok ? r.data : []);
+            }}
+          >
+            <Eye className="size-4" /> {typeof story.views === "number" ? story.views : ""} vistas
+          </button>
+          <button
+            type="button"
+            className="inline-flex h-10 items-center gap-2 rounded-full bg-ink/40 px-4 text-sm"
+            onClick={async () => {
+              setPaused(true);
+              if (!window.confirm("¿Borrar este estado?")) { setPaused(false); return; }
+              const r = await Plus2.deleteStatus(story.serverId!);
+              if (r.ok) onClose();
+              else { alert(r.error); setPaused(false); }
+            }}
+          >
+            <Trash2 className="size-4" /> Borrar
+          </button>
+        </div>
+      ) : null}
+      {viewers ? (
+        <Sheet title="Quién lo vio" onClose={() => { setViewers(null); setPaused(false); }} icon={<Eye className="size-5 text-amber" />}>
+          {viewers.length === 0 ? <p className="text-sm text-mute">Nadie lo ha visto todavía.</p> : (
+            <ul>
+              {viewers.map((v) => (
+                <li key={v.nick} className="flex items-center justify-between py-2 text-sm text-bone">
+                  <span>{v.nick}</span>
+                  <span className="text-xs text-mute">{new Date(v.viewed_at).toLocaleTimeString("es-CO", { hour: "numeric", minute: "2-digit" })}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Sheet>
+      ) : null}
     </div>
   );
 }
@@ -570,6 +724,8 @@ export function Settings() {
           </div>
         </div>
 
+        <Plus2Settings />
+
         <InstallSection />
 
         <button type="button" className="h-12 rounded-full bg-clay text-sm font-semibold text-bone active:scale-[0.96]" onClick={logout}>
@@ -606,7 +762,8 @@ export function InfoDrawer() {
         <h2 className="mt-4 text-center font-display text-3xl text-balance">{chat.title}</h2>
         <p className="mt-2 text-center text-sm text-bone-dim">{chat.about}</p>
       </div>
-      {chat.kind === "group" ? (
+      {isGroupChatId(chat.id) ? <GroupInfo chat={chat} /> : null}
+      {chat.kind === "group" && !isGroupChatId(chat.id) ? (
         <ul className="border-t border-line px-5 py-3">
           {chat.members.map((member) => (
             <li key={member.id} className="flex items-center gap-3 py-2">
@@ -624,6 +781,7 @@ export function InfoDrawer() {
           {chat.muted ? "Activar notificaciones" : "Silenciar notificaciones"}
         </button>
       </div>
+      <DmSafety chat={chat} />
       {images.length ? (
         <div className="border-t border-line px-5 py-4">
           <p className="text-sm font-semibold">Imágenes</p>

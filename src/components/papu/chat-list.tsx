@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { BellOff, Check, CheckCheck, Loader2, MessageSquare, Pin, Search, UserCheck, UserPlus, UserX, X } from "lucide-react";
+import { BellOff, Check, CheckCheck, Loader2, MessageSquare, Pin, Search, UserCheck, UserPlus, UserX, Users, X } from "lucide-react";
+import { NewGroupDialog } from "@/components/papu/plus2";
 import { cn } from "@/lib/cn";
 import { lastMessage, listTime, previewText, unreadCount } from "@/lib/papu/format";
 import { usePapu } from "@/lib/papu/store";
@@ -23,6 +24,7 @@ export function ChatList() {
   const [query, setQuery] = useState("");
   const [chip, setChip] = useState<(typeof chips)[number]["id"]>("all");
   const [modalOpen, setModalOpen] = useState(false);
+  const [groupOpen, setGroupOpen] = useState(false);
 
   const chats = useMemo(() => {
     const list = data?.chats ?? [];
@@ -49,6 +51,18 @@ export function ChatList() {
             <p className="font-display text-2xl">Chats</p>
             <p className="text-sm text-mute">{account?.name}</p>
           </div>
+          <span className="flex items-center gap-2">
+          {PapuApi.getToken() ? (
+            <button
+              type="button"
+              onClick={() => setGroupOpen(true)}
+              title="Nuevo grupo"
+              aria-label="Nuevo grupo"
+              className="inline-flex size-10 items-center justify-center rounded-full border border-line bg-ink text-amber transition-transform hover:scale-105 active:scale-95"
+            >
+              <Users className="size-5" />
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => setModalOpen(true)}
@@ -57,6 +71,7 @@ export function ChatList() {
           >
             <UserPlus className="size-5" />
           </button>
+          </span>
         </div>
         <label className="mt-4 flex h-11 items-center gap-2 rounded-full border border-line bg-ink px-4">
           <Search className="size-4 text-mute" aria-hidden="true" />
@@ -105,6 +120,7 @@ export function ChatList() {
         )}
       </div>
 
+      {groupOpen ? <NewGroupDialog onClose={() => setGroupOpen(false)} /> : null}
       {modalOpen ? <AddContactModal onClose={() => setModalOpen(false)} onSelect={(nick) => openChat(nick)} /> : null}
     </div>
   );
