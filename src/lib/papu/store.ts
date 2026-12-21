@@ -17,6 +17,10 @@ const lastSeenGroups = new Map<string, number>();
 // Grupos del servidor: se piden cada 5 s (y cada 60 s si la ruta aún no existe)
 let groupsCache: ApiGroup[] | null = null;
 let groupsAt = 0;
+/** Hace que la próxima sincronización vuelva a pedir los grupos (tras crear, renombrar o salir de uno). */
+export function refreshGroupsNow() {
+  groupsAt = 0;
+}
 let groupsNotReady = false;
 const groupReadMarks = new Map<number, number>();
 

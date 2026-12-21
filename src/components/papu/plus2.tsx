@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Ban, Bell, BellOff, CalendarClock, Clock, Crown, Eye, Flag, LogOut, Pin, Star, Timer, Trash2, UserMinus, UserPlus, Users, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { PapuApi } from "@/lib/papu/api";
-import { usePapu } from "@/lib/papu/store";
+import { refreshGroupsNow, usePapu } from "@/lib/papu/store";
 import {
   EPHEMERAL_OPTIONS,
   Plus2,
@@ -324,6 +324,7 @@ export function NewGroupDialog({ onClose }: { onClose: () => void }) {
             const r = await Plus2.createGroup(name.trim(), picked, about.trim());
             if (!r.ok) return setError(r.error);
             const id = r.data?.group?.id ?? r.data?.id;
+            refreshGroupsNow();
             await syncFromApi();
             onClose();
             if (id) window.setTimeout(() => openChat(groupChatId(id)), 300);
@@ -360,6 +361,7 @@ export function GroupInfo({ chat }: { chat: Chat }) {
     const r = await fn();
     if (!r.ok) setError((r as any).error || "Algo falló");
     await load();
+    refreshGroupsNow();
     void syncFromApi();
   });
   return (
@@ -415,7 +417,8 @@ export function GroupInfo({ chat }: { chat: Chat }) {
             const r = await Plus2.removeMember(gid, me);
             if (!r.ok) return setError(r.error);
             closeChat();
-            void syncFromApi();
+            refreshGroupsNow();
+    void syncFromApi();
           });
         }}
       >
