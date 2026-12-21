@@ -11,7 +11,7 @@ export type Message = {
   id: string;
   author: "me" | "them";
   senderName?: string;
-  kind: "text" | "image" | "file" | "voice" | "call" | "video";
+  kind: "text" | "image" | "file" | "voice" | "call" | "video" | "poll" | "payment" | "reaction" | "vote" | "edit";
   body: string;
   createdAt: number;
   status: "sent" | "delivered" | "read";
@@ -21,6 +21,16 @@ export type Message = {
   durationMs?: number;
   callKind?: "voice" | "video";
   callResult?: "missed" | "ended" | "declined" | "canceled";
+  /** Mensaje al que apunta una reacción, voto o edición. */
+  targetId?: string;
+  /** Emoji de una reacción ("" quita la reacción). */
+  emoji?: string;
+  /** Opciones de una encuesta. */
+  options?: string[];
+  /** Opción votada en una encuesta (-1 quita el voto). */
+  option?: number;
+  /** PPC enviados en un mensaje de pago. */
+  amount?: number;
 };
 
 export type Chat = {

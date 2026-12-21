@@ -6,6 +6,7 @@ import { DEMO_EMAIL, DEMO_ID, DEMO_PASSWORD, demoAccount, demoData, freshData } 
 import { PapuApi, type ApiMessage } from "@/lib/papu/api";
 import { initCallPeer, cleanupCall, setLocalAudioMuted, setLocalCameraEnabled } from "@/lib/papu/webrtc";
 import { notifyUser } from "@/lib/papu/notify";
+import { isControl, isKnownKind, kindPreview, sanitizeExtraFields } from "@/lib/papu/extras";
 import type { Account, AppView, Chat, LiveCall, Message, PendingAuth, Tone, UserData } from "@/lib/papu/types";
 
 const lastSeenConvs = new Map<string, number>();
@@ -47,6 +48,12 @@ type PapuState = {
   sendText: (body: string) => void;
   sendMedia: (input: { kind: "image" | "file" | "voice" | "video"; body: string; mediaUrl?: string; mediaName?: string; durationMs?: number }) => void;
   deleteMessage: (chatId: string, messageId: string) => void;
+  sendStructured: (input: StructuredInput) => Promise<boolean>;
+  react: (targetId: string, emoji: string) => void;
+  vote: (pollId: string, option: number) => void;
+  editMessage: (targetId: string, body: string) => void;
+  createPoll: (question: string, options: string[]) => void;
+  sendPayment: (amount: number, note: string) => Promise<{ ok: true } | { ok: false; error: string }>;
   startOutgoing: (chatId: string, kind: "voice" | "video") => void;
   startIncoming: (chatId: string) => void;
   acceptCall: () => void;
@@ -56,6 +63,16 @@ type PapuState = {
   resetDemo: () => void;
   syncFromApi: () => Promise<void>;
 };
+
+type StructuredInput = Partial<Omit<Message, "id" | "author" | "createdAt" | "status">> & {
+  kind: Message["kind"];
+  body: string;
+};
+
+/** Chats de la cuenta demo (sin servidor). */
+function isLocalChat(chatId: string) {
+  return chatId === "valeria" || chatId === "mateo";
+}
 
 const memory = new Map<string, string>();
 
@@ -102,14 +119,16 @@ export function parseApiMessage(m: ApiMessage, myNick: string): Message {
   let callKind: Message["callKind"] = undefined;
   let callResult: Message["callResult"] = undefined;
   let replyId: string | undefined = undefined;
+  let extra: ReturnType<typeof sanitizeExtraFields> = {};
 
   const raw = (m.msg || "").trim();
   if (raw.startsWith("{") && raw.endsWith("}")) {
     try {
       const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === "object" && parsed.kind) {
+      if (parsed && typeof parsed === "object" && isKnownKind(parsed.kind)) {
         kind = parsed.kind;
-        body = parsed.body || (kind === "voice" ? "Nota de voz" : kind === "image" ? "Imagen" : "");
+        extra = sanitizeExtraFields(parsed);
+        body = (typeof parsed.body === "string" ? parsed.body : "") || (kind === "voice" ? "Nota de voz" : kind === "image" ? "Imagen" : "");
         mediaUrl = parsed.mediaUrl;
         mediaName = parsed.mediaName;
         durationMs = parsed.durationMs;
@@ -146,6 +165,7 @@ export function parseApiMessage(m: ApiMessage, myNick: string): Message {
     callKind,
     callResult,
     replyId,
+    ...extra,
     createdAt: new Date(m.created_at).getTime(),
     status: m.read ? "read" : "delivered",
   };
@@ -614,6 +634,96 @@ export const usePapu = create<PapuState>()(
         }
       },
 
+      sendStructured: async (input) => {
+        const cur = current(get);
+        const chatId = get().activeChatId;
+        if (!cur || !chatId) return false;
+        const control = isControl({ ...input, id: "", author: "me", createdAt: 0, status: "sent" } as Message);
+        const replyId = control ? undefined : (get().replyId ?? undefined);
+        const tempId = uid("m");
+        const message: Message = {
+          ...input,
+          id: tempId,
+          author: "me",
+          createdAt: Date.now(),
+          status: "sent",
+          replyId,
+        };
+        patchUser(set, get, (data) => ({
+          ...data,
+          chats: data.chats.map((c) => (c.id === chatId ? { ...c, messages: c.messages.concat(message) } : c)),
+        }));
+        if (!control) {
+          set(() => ({ replyId: null }));
+          if (soundOn(get)) playSend();
+        }
+
+        const token = PapuApi.getToken();
+        if (!token || isLocalChat(chatId)) return true;
+        const payload: Record<string, unknown> = { kind: input.kind, body: input.body };
+        for (const key of ["targetId", "emoji", "options", "option", "amount"] as const) {
+          if (input[key] !== undefined) payload[key] = input[key];
+        }
+        if (replyId) payload.replyId = replyId;
+        const apiMsg = await PapuApi.sendMessage(chatId, JSON.stringify(payload));
+        if (!apiMsg) {
+          // No llegó al servidor: lo quitamos para no mostrar algo que el otro no ve.
+          patchUser(set, get, (data) => ({
+            ...data,
+            chats: data.chats.map((c) => (c.id === chatId ? { ...c, messages: c.messages.filter((m) => m.id !== tempId) } : c)),
+          }));
+          return false;
+        }
+        patchUser(set, get, (data) => ({
+          ...data,
+          chats: data.chats.map((c) =>
+            c.id !== chatId
+              ? c
+              : { ...c, messages: c.messages.map((m) => (m.id === tempId ? { ...m, id: String(apiMsg.id), status: "delivered" } : m)) },
+          ),
+        }));
+        void get().syncFromApi();
+        return true;
+      },
+
+      react: (targetId, emoji) => {
+        void get().sendStructured({ kind: "reaction", body: "", targetId, emoji });
+      },
+
+      vote: (pollId, option) => {
+        void get().sendStructured({ kind: "vote", body: "", targetId: pollId, option });
+      },
+
+      editMessage: (targetId, body) => {
+        const clean = body.trim();
+        if (!clean) return;
+        void get().sendStructured({ kind: "edit", body: clean, targetId });
+      },
+
+      createPoll: (question, options) => {
+        void get().sendStructured({ kind: "poll", body: question, options });
+      },
+
+      sendPayment: async (amount, note) => {
+        const chatId = get().activeChatId;
+        const me = get().sessionUserId;
+        const amt = Math.floor(amount);
+        if (!chatId || !me) return { ok: false, error: "Abre un chat primero." };
+        if (!Number.isFinite(amt) || amt < 1) return { ok: false, error: "Escribe una cantidad válida." };
+        if (chatId.toLowerCase() === me.toLowerCase()) return { ok: false, error: "No puedes enviarte PPC a ti mismo." };
+        const cleanNote = note.trim().slice(0, 120);
+        if (!PapuApi.getToken() || isLocalChat(chatId) || me === DEMO_ID) {
+          // Cuenta demo: solo se muestra la tarjeta, no se mueve dinero.
+          await get().sendStructured({ kind: "payment", body: cleanNote, amount: amt });
+          return { ok: true };
+        }
+        const res = await PapuApi.transfer(chatId, amt, cleanNote || `Enviado por PapuWhats`);
+        if (!res.ok) return { ok: false, error: res.error };
+        // El dinero ya se movió: ahora avisamos en el chat.
+        await get().sendStructured({ kind: "payment", body: cleanNote, amount: amt });
+        return { ok: true };
+      },
+
       deleteMessage: async (chatId, messageId) => {
         const token = PapuApi.getToken();
         if (token) {
@@ -920,11 +1030,10 @@ export const usePapu = create<PapuState>()(
               if (c.last_message) {
                 try {
                   const parsed = JSON.parse(c.last_message);
-                  if (parsed.kind === "image") bodyPreview = "📷 Foto";
-                  else if (parsed.kind === "video") bodyPreview = "🎬 Video";
-                  else if (parsed.kind === "voice") bodyPreview = "🎙️ Nota de voz";
-                  else if (parsed.kind === "file") bodyPreview = "📄 " + (parsed.mediaName || "Archivo");
-                  else if (parsed.body) bodyPreview = parsed.body;
+                  const pBody = typeof parsed.body === "string" ? parsed.body : "";
+                  if (parsed.kind === "file") bodyPreview = "📄 " + (parsed.mediaName || "Archivo");
+                  else if (isKnownKind(parsed.kind) && parsed.kind !== "text") bodyPreview = kindPreview(parsed.kind, pBody, sanitizeExtraFields(parsed));
+                  else if (pBody) bodyPreview = pBody;
                 } catch {
                   bodyPreview = c.last_message.slice(0, 80);
                 }
@@ -953,7 +1062,7 @@ export const usePapu = create<PapuState>()(
                   playReceive();
                 }
                 void notifyUser(curChat?.title || lastNew.senderName || "PapuWhats", {
-                  body: lastNew.body || (lastNew.kind === "voice" ? "🎙️ Nota de voz" : lastNew.kind === "video" ? "🎬 Video" : "Nuevo mensaje"),
+                  body: kindPreview(lastNew.kind, lastNew.body, lastNew) || "Nuevo mensaje",
                   tag: `msg-${activeChat}`,
                 });
               }

@@ -26,6 +26,8 @@ export function formatDuration(ms: number) {
 }
 
 export function previewText(message: Message) {
+  if (message.kind === "poll") return "📊 " + message.body;
+  if (message.kind === "payment") return "💸 " + Math.floor(message.amount || 0).toLocaleString("es") + " PPC";
   if (message.kind === "image") return "Imagen";
   if (message.kind === "video") return "Video";
   if (message.kind === "voice") return "Nota de voz";
@@ -40,12 +42,18 @@ export function previewText(message: Message) {
   return message.body;
 }
 
+const CONTROL = new Set(["reaction", "vote", "edit"]);
+
+/** Último mensaje que se ve como burbuja (las reacciones, votos y ediciones no cuentan). */
 export function lastMessage(chat: Chat) {
-  return chat.messages[chat.messages.length - 1];
+  for (let i = chat.messages.length - 1; i >= 0; i--) {
+    if (!CONTROL.has(chat.messages[i].kind)) return chat.messages[i];
+  }
+  return undefined;
 }
 
 export function unreadCount(chat: Chat) {
-  return chat.messages.filter((m) => m.author === "them" && m.createdAt > chat.lastReadAt).length;
+  return chat.messages.filter((m) => m.author === "them" && m.createdAt > chat.lastReadAt && !CONTROL.has(m.kind)).length;
 }
 
 export function presenceLabel(chat: Chat) {

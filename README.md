@@ -15,6 +15,14 @@ Nueva versión remodelada de **PapuWhats**, la aplicación de mensajería privad
 - 🎙️ **Notas de Voz:** Grabación de notas de voz en directo con forma de onda animada.
 - 📞 **Llamadas y Videollamadas:** Simulación de llamadas de voz y videollamadas con acceso a cámara web local.
 - 📱 **Diseño 100% Responsivo:** Adaptado para teléfonos móviles, tablets y monitores de escritorio.
+- 😀 **Reacciones con emoji:** toca un mensaje y reacciona; vuelve a tocar tu reacción para quitarla.
+- 📊 **Encuestas:** desde el clip (📎 → Encuesta). Un voto por persona, se puede cambiar o quitar.
+- ✏️ **Editar y copiar:** tus textos se pueden editar durante 15 minutos (aparece «editado»).
+- 🔍 **Buscar en el chat:** menú ⋮ → Buscar en el chat, con resaltado y flechas entre resultados.
+- ✍️ **Formato y emojis:** `*negrita*`, `_cursiva_`, `~tachado~`, ` ```mono``` `, enlaces tocables y selector de emojis en español.
+- 💸 **Enviar PPC desde el chat:** 📎 → Enviar PPC. Usa la misma transferencia de PapusBank (`POST /api/bank/transfer`) y solo después publica la tarjeta en el chat. Quien la recibe puede comprobarla en sus movimientos del banco, así un pago falso se nota.
+
+Las reacciones, votos y ediciones viajan como mensajes JSON (`{"kind":"reaction"|"vote"|"edit","targetId":…}`), así funcionan con el servidor actual sin tocar la base de datos.
 
 ---
 
@@ -70,6 +78,11 @@ No necesitas descargar APK de fuentes desconocidas ni pagar tienda:
 - **PapusBank API** (`https://papusbank.serveousercontent.com`)
 
 
+
+## Créditos de terceros
+
+- Selector de emojis: [emoji-picker-element](https://github.com/nolanlawson/emoji-picker-element) (Apache-2.0).
+- `emoji-es.json`: datos de emojis en español de emoji-picker-element-data (Apache-2.0, basados en Unicode CLDR), servidos desde la propia web para no depender de otra página.
 
 ## Instaladores e integridad (SHA-256)
 

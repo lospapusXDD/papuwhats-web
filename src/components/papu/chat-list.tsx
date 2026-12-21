@@ -6,6 +6,7 @@ import { usePapu } from "@/lib/papu/store";
 import { PapuApi } from "@/lib/papu/api";
 import type { Chat } from "@/lib/papu/types";
 import { Avatar } from "@/components/papu/avatar";
+import { foldMessages } from "@/lib/papu/extras";
 
 const chips = [
   { id: "all", label: "Todos" },
@@ -110,7 +111,11 @@ export function ChatList() {
 }
 
 function ChatRow({ chat, active, onOpen }: { chat: Chat; active: boolean; onOpen: () => void }) {
-  const last = lastMessage(chat);
+  // Último mensaje visible, con su texto editado si lo cambiaron.
+  const last = useMemo(() => {
+    const visible = foldMessages(chat.messages).visible;
+    return visible[visible.length - 1];
+  }, [chat.messages]);
   const unread = unreadCount(chat);
   return (
     <button

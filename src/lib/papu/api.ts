@@ -352,6 +352,67 @@ export const PapuApi = {
     }
   },
 
+  /**
+   * Envía PPC a otra persona con la misma API que usa la página de PapusBank
+   * (POST /api/bank/transfer). El servidor revisa saldo, comisión y permisos.
+   */
+  async transfer(toNick: string, amount: number, note: string): Promise<{ ok: true } | { ok: false; error: string }> {
+    try {
+      const url = getBaseUrl() + "/api/bank/transfer";
+      const res = await fetch(url, {
+        method: "POST",
+        headers: this.getHeaders(),
+        body: JSON.stringify({ to: toNick.trim(), amount: Math.floor(amount), note }),
+      });
+      let data: any = {};
+      try {
+        data = await res.json();
+      } catch {
+        data = {};
+      }
+      if (!res.ok || data.success === false) {
+        return { ok: false, error: data.error || data.message || "El banco no aceptó el envío (" + res.status + ")" };
+      }
+      return { ok: true };
+    } catch (e: any) {
+      return { ok: false, error: e?.message || "Error conectando al banco" };
+    }
+  },
+
+  /** Saldo actual en PPC (GET /api/bank/:nick). null si no se pudo leer. */
+  async getBalance(nick: string): Promise<number | null> {
+    try {
+      const url = getBaseUrl() + "/api/bank/" + encodeURIComponent(nick);
+      const res = await fetch(url, { headers: this.getHeaders() });
+      if (!res.ok) return null;
+      const data = await res.json();
+      const bal = parseFloat(data?.balance);
+      return Number.isFinite(bal) ? bal : null;
+    } catch {
+      return null;
+    }
+  },
+
+  /** Busca en tus movimientos un envío de `fromNick` a ti por `amount` PPC cerca de `at`. */
+  async findIncomingTransfer(fromNick: string, myNick: string, amount: number, at: number): Promise<boolean | null> {
+    try {
+      const url = getBaseUrl() + "/api/transactions?limit=100&offset=0";
+      const res = await fetch(url, { headers: this.getHeaders() });
+      if (!res.ok) return null;
+      const data = await res.json();
+      const txs: any[] = Array.isArray(data) ? data : data.transactions || [];
+      return txs.some((tx) => {
+        const from = tx.from_nick ?? tx.from;
+        const to = tx.to_nick ?? tx.to;
+        const amt = Math.floor(parseFloat(tx.amount));
+        const ts = new Date(tx.created_at ?? tx.timestamp).getTime();
+        return from === fromNick && to === myNick && amt === Math.floor(amount) && Math.abs(ts - at) < 15 * 60 * 1000;
+      });
+    } catch {
+      return null;
+    }
+  },
+
   async sendCallSignal(callId: string, signal: any): Promise<boolean> {
     try {
       const url = getBaseUrl() + "/papuwhats/call/signal";
