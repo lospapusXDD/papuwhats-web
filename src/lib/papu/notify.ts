@@ -54,7 +54,7 @@ export async function notifyUser(
   const iconUrl = options.icon || `${base}/icon-192.png`;
   const badgeUrl = options.badge || `${base}/icon-192.png`;
 
-  const notifOptions: NotificationOptions = {
+  const notifOptions: NotificationOptions & { vibrate?: number[] } = {
     body: options.body || "Nuevo mensaje en PapuWhats",
     icon: iconUrl,
     badge: badgeUrl,
