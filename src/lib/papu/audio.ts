@@ -1,6 +1,90 @@
 let ctx: AudioContext | null = null;
 let ringTimer: number | null = null;
 
+// ─────────────── Reto 3: tonos elegibles y volumen ───────────────
+export const MSG_TONES = [
+  { id: "clasico", label: "Clásico" },
+  { id: "burbuja", label: "Burbuja" },
+  { id: "campana", label: "Campana" },
+  { id: "pop", label: "Pop" },
+  { id: "digital", label: "Digital" },
+  { id: "ninguno", label: "Sin sonido" },
+] as const;
+export const CALL_TONES = [
+  { id: "clasico", label: "Clásico" },
+  { id: "suave", label: "Suave" },
+  { id: "retro", label: "Retro" },
+  { id: "urgente", label: "Urgente" },
+] as const;
+export type MsgToneId = (typeof MSG_TONES)[number]["id"];
+export type CallToneId = (typeof CALL_TONES)[number]["id"];
+
+const toneCfg: { msg: MsgToneId; call: CallToneId; volume: number } = { msg: "clasico", call: "clasico", volume: 0.8 };
+export function setToneConfig(cfg: Partial<typeof toneCfg>) {
+  Object.assign(toneCfg, cfg);
+  toneCfg.volume = Math.max(0, Math.min(1, toneCfg.volume));
+}
+
+function msgTone(at: number, outgoing: boolean) {
+  switch (toneCfg.msg) {
+    case "ninguno":
+      return;
+    case "burbuja":
+      tone(outgoing ? 700 : 520, at, 0.05, "sine", 0.05);
+      tone(outgoing ? 1050 : 900, at + 0.04, 0.08, "sine", 0.04);
+      return;
+    case "campana":
+      tone(outgoing ? 1175 : 988, at, 0.35, "sine", 0.045);
+      tone(outgoing ? 2350 : 1976, at, 0.2, "sine", 0.012);
+      return;
+    case "pop":
+      tone(outgoing ? 330 : 260, at, 0.06, "square", 0.02);
+      tone(outgoing ? 660 : 520, at + 0.03, 0.05, "triangle", 0.04);
+      return;
+    case "digital":
+      tone(outgoing ? 1320 : 990, at, 0.05, "square", 0.018);
+      tone(outgoing ? 1760 : 1320, at + 0.07, 0.05, "square", 0.018);
+      tone(outgoing ? 1320 : 1760, at + 0.14, 0.05, "square", 0.015);
+      return;
+    default:
+      if (outgoing) {
+        tone(620, at, 0.07, "sine", 0.04);
+        tone(880, at + 0.06, 0.09, "sine", 0.035);
+      } else {
+        tone(494, at, 0.08, "triangle", 0.04);
+        tone(740, at + 0.08, 0.12, "sine", 0.03);
+      }
+  }
+}
+
+function ringTick(at: number) {
+  switch (toneCfg.call) {
+    case "suave":
+      tone(392, at, 0.4, "sine", 0.035);
+      tone(523, at + 0.35, 0.5, "sine", 0.03);
+      return;
+    case "retro":
+      for (let i = 0; i < 8; i++) tone(i % 2 ? 480 : 440, at + i * 0.05, 0.05, "square", 0.02);
+      return;
+    case "urgente":
+      tone(880, at, 0.12, "sawtooth", 0.02);
+      tone(880, at + 0.2, 0.12, "sawtooth", 0.02);
+      tone(880, at + 0.4, 0.12, "sawtooth", 0.02);
+      return;
+    default:
+      tone(440, at, 0.16, "sine", 0.045);
+      tone(554, at + 0.16, 0.2, "sine", 0.04);
+  }
+}
+
+/** Para probar un tono desde Ajustes. */
+export function previewTone(kind: "msg" | "call") {
+  unlockAudio();
+  const t = getCtx().currentTime;
+  if (kind === "msg") msgTone(t, false);
+  else ringTick(t);
+}
+
 function getCtx() {
   if (!ctx) ctx = new AudioContext();
   return ctx;
@@ -22,7 +106,7 @@ function tone(freq: number, at: number, dur: number, type: OscillatorType, gain:
   o.type = type;
   o.frequency.value = freq;
   g.gain.setValueAtTime(0.0001, at);
-  g.gain.exponentialRampToValueAtTime(Math.max(gain, 0.0002), at + 0.012);
+  g.gain.exponentialRampToValueAtTime(Math.max(gain * toneCfg.volume * 1.25, 0.0002), at + 0.012);
   g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
   o.connect(g);
   g.connect(c.destination);
@@ -32,16 +116,14 @@ function tone(freq: number, at: number, dur: number, type: OscillatorType, gain:
 
 export function playSend() {
   unlockAudio();
-  const t = getCtx().currentTime;
-  tone(620, t, 0.07, "sine", 0.04);
-  tone(880, t + 0.06, 0.09, "sine", 0.035);
+  if (toneCfg.volume <= 0) return;
+  msgTone(getCtx().currentTime, true);
 }
 
 export function playReceive() {
   unlockAudio();
-  const t = getCtx().currentTime;
-  tone(494, t, 0.08, "triangle", 0.04);
-  tone(740, t + 0.08, 0.12, "sine", 0.03);
+  if (toneCfg.volume <= 0) return;
+  msgTone(getCtx().currentTime, false);
 }
 
 export function playSuccess() {
@@ -71,9 +153,7 @@ export function startRing() {
   unlockAudio();
   const tick = () => {
     try {
-      const t = getCtx().currentTime;
-      tone(440, t, 0.16, "sine", 0.045);
-      tone(554, t + 0.16, 0.2, "sine", 0.04);
+      if (toneCfg.volume > 0) ringTick(getCtx().currentTime);
     } catch {
       /* ignore */
     }

@@ -10,6 +10,7 @@ import { ChatList } from "@/components/papu/chat-list";
 import { Thread } from "@/components/papu/thread";
 import { Calls, InfoDrawer, Settings as SettingsView, Updates } from "@/components/papu/panels";
 import { CallOverlay } from "@/components/papu/call-overlay";
+import { JoinFromUrl } from "@/components/papu/plus3";
 
 const nav: { id: AppView; label: string; icon: typeof MessageCircle }[] = [
   { id: "chats", label: "Chats", icon: MessageCircle },
@@ -168,6 +169,7 @@ export function Messenger() {
         })}
       </nav>
       <CallOverlay />
+      <JoinFromUrl />
     </div>
   );
 }

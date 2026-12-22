@@ -398,3 +398,29 @@
     transform: scaleX(1);
   }
 }
+
+/* ─────────────── Reto 3 · personalización ─────────────── */
+html[data-pw-bubble="square"] .pw-bubble {
+  border-radius: 0.45rem !important;
+}
+html[data-pw-bubble="classic"] .pw-bubble {
+  border-radius: 1.1rem !important;
+  border-bottom-left-radius: 0.25rem !important;
+}
+html[data-pw-bubble="classic"] .pw-bubble.pw-mine {
+  border-bottom-left-radius: 1.1rem !important;
+  border-bottom-right-radius: 0.25rem !important;
+}
+html[data-pw-mode="light"] .thread-bg {
+  background-image: radial-gradient(circle at 1px 1px, color-mix(in oklab, var(--color-bone) 12%, transparent) 1px, transparent 0);
+}
+@keyframes pw-flash {
+  0%, 100% { box-shadow: 0 0 0 0 transparent; }
+  25%, 60% { box-shadow: 0 0 0 3px var(--color-amber); }
+}
+.pw-flash {
+  animation: pw-flash 1.5s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pw-flash { animation: none; outline: 2px solid var(--color-amber); }
+}

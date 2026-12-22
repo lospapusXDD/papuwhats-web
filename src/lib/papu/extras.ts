@@ -33,8 +33,10 @@ export type ReactionSummary = { emoji: string; count: number; mine: boolean; who
 export type FoldedChat = {
   visible: Message[];
   reactions: Map<string, ReactionSummary[]>;
-  /** pollId → (sender → opción) */
-  votes: Map<string, Map<string, number>>;
+  /** pollId → (sender → opciones elegidas) */
+  votes: Map<string, Map<string, number[]>>;
+  /** pollId → momento en que el creador la cerró */
+  closed: Map<string, number>;
   edits: Map<string, { body: string; at: number }>;
 };
 
@@ -47,7 +49,8 @@ export function foldMessages(messages: Message[]): FoldedChat {
   for (const m of messages) byId.set(m.id, m);
 
   const reactionBySender = new Map<string, Map<string, string>>(); // target → sender → emoji
-  const votes = new Map<string, Map<string, number>>();
+  const votes = new Map<string, Map<string, number[]>>();
+  const closed = new Map<string, number>();
   const edits = new Map<string, { body: string; at: number }>();
 
   const ordered = messages.slice().sort((a, b) => a.createdAt - b.createdAt);
@@ -64,9 +67,22 @@ export function foldMessages(messages: Message[]): FoldedChat {
     } else if (m.kind === "vote") {
       if (target.kind !== "poll") continue;
       const opts = target.options ?? [];
-      const map = votes.get(target.id) ?? new Map<string, number>();
       const opt = typeof m.option === "number" ? m.option : -1;
-      if (opt >= 0 && opt < opts.length) map.set(who, opt);
+      // Cerrar: solo quien creó la encuesta, con la opción -2.
+      if (opt === -2) {
+        if (senderKey(target) === who && !closed.has(target.id)) closed.set(target.id, m.createdAt);
+        continue;
+      }
+      // Votos que llegan después del cierre no cuentan.
+      const closedAt = Math.min(closed.get(target.id) ?? Infinity, target.closesAt ?? Infinity);
+      if (m.createdAt > closedAt) continue;
+      const map = votes.get(target.id) ?? new Map<string, number[]>();
+      let picks: number[] = [];
+      if (target.multi && Array.isArray(m.picks)) picks = m.picks;
+      else if (opt >= 0) picks = [opt];
+      picks = Array.from(new Set(picks.filter((n) => Number.isInteger(n) && n >= 0 && n < opts.length))).sort((a, b) => a - b);
+      if (!target.multi) picks = picks.slice(0, 1);
+      if (picks.length) map.set(who, picks);
       else map.delete(who);
       votes.set(target.id, map);
     } else if (m.kind === "edit") {
@@ -98,7 +114,7 @@ export function foldMessages(messages: Message[]): FoldedChat {
       return edit ? { ...m, body: edit.body } : m;
     });
 
-  return { visible, reactions, votes, edits };
+  return { visible, reactions, votes, closed, edits };
 }
 
 /** Mi reacción actual a un mensaje ("" si no hay). */
@@ -107,18 +123,42 @@ export function myReaction(folded: FoldedChat, targetId: string) {
   return list.find((r) => r.mine)?.emoji ?? "";
 }
 
-/** Recuento de una encuesta: votos por opción, total y mi voto (-1 si no voté). */
-export function pollTally(folded: FoldedChat, poll: Message) {
+export type PollTally = {
+  counts: number[];
+  /** Votos sumados (en varias respuestas, cada opción cuenta). */
+  total: number;
+  /** Personas que votaron. */
+  voters: number;
+  /** Mi primera opción, o -1 si no voté. */
+  mine: number;
+  minePicks: number[];
+  closed: boolean;
+  /** Cuándo se cierra o se cerró (ms), si tiene cierre. */
+  closesAt?: number;
+};
+
+/** Recuento de una encuesta: votos por opción, total, mi voto y si ya cerró. */
+export function pollTally(folded: FoldedChat, poll: Message, now = Date.now()): PollTally {
   const opts = poll.options ?? [];
   const counts = opts.map(() => 0);
-  const map = folded.votes.get(poll.id) ?? new Map<string, number>();
-  let mine = -1;
-  map.forEach((opt, who) => {
-    counts[opt] += 1;
-    if (who === "__me__") mine = opt;
+  const map = folded.votes.get(poll.id) ?? new Map<string, number[]>();
+  let minePicks: number[] = [];
+  map.forEach((picks, who) => {
+    for (const p of picks) counts[p] += 1;
+    if (who === "__me__") minePicks = picks;
   });
   const total = counts.reduce((a, b) => a + b, 0);
-  return { counts, total, mine };
+  const closedBy = folded.closed?.get(poll.id);
+  const closesAt = Math.min(closedBy ?? Infinity, poll.closesAt ?? Infinity);
+  return {
+    counts,
+    total,
+    voters: map.size,
+    mine: minePicks.length ? minePicks[0] : -1,
+    minePicks,
+    closed: now >= closesAt,
+    closesAt: Number.isFinite(closesAt) ? closesAt : undefined,
+  };
 }
 
 /**
@@ -154,7 +194,17 @@ export function cleanPoll(question: string, options: string[]) {
  * El texto lo escribe otra persona, así que nada se usa sin revisar.
  */
 export function sanitizeExtraFields(parsed: Record<string, unknown>) {
-  const out: Pick<Message, "targetId" | "emoji" | "options" | "option" | "amount"> = {};
+  const out: Pick<Message, "targetId" | "emoji" | "options" | "option" | "amount" | "fwd" | "sticker" | "multi" | "closesAt" | "picks" | "peaks"> = {};
+  if (parsed.fwd === true) out.fwd = true;
+  if (parsed.sticker === true) out.sticker = true;
+  if (parsed.multi === true) out.multi = true;
+  if (typeof parsed.closesAt === "number" && Number.isFinite(parsed.closesAt) && parsed.closesAt > 0) out.closesAt = Math.floor(parsed.closesAt);
+  if (Array.isArray(parsed.picks)) {
+    out.picks = parsed.picks.filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n < POLL_MAX_OPTIONS).slice(0, POLL_MAX_OPTIONS);
+  }
+  if (Array.isArray(parsed.peaks)) {
+    out.peaks = parsed.peaks.filter((n): n is number => typeof n === "number" && Number.isFinite(n)).slice(0, 64).map((n) => Math.max(4, Math.min(100, Math.round(n))));
+  }
   if (typeof parsed.targetId === "string" || typeof parsed.targetId === "number") {
     out.targetId = String(parsed.targetId).slice(0, 64);
   }
@@ -182,7 +232,7 @@ export function isKnownKind(kind: unknown): kind is Message["kind"] {
 export function kindPreview(kind: string, body: string, extra: { amount?: number; emoji?: string } = {}) {
   switch (kind) {
     case "image":
-      return "📷 Foto";
+      return body === "Sticker" ? "🌟 Sticker" : "📷 Foto";
     case "video":
       return "🎬 Video";
     case "voice":

@@ -31,6 +31,18 @@ export type Message = {
   option?: number;
   /** PPC enviados en un mensaje de pago. */
   amount?: number;
+  /** Reto 3: mensaje reenviado. */
+  fwd?: boolean;
+  /** Reto 3: imagen que es un sticker. */
+  sticker?: boolean;
+  /** Reto 3: encuesta con varias respuestas. */
+  multi?: boolean;
+  /** Reto 3: la encuesta se cierra sola en esta fecha (ms). */
+  closesAt?: number;
+  /** Reto 3: opciones elegidas en un voto de encuesta con varias respuestas. */
+  picks?: number[];
+  /** Reto 3: picos de la onda de una nota de voz (0-100). */
+  peaks?: number[];
 };
 
 export type Chat = {
@@ -51,6 +63,8 @@ export type Chat = {
   myRole?: "admin" | "member";
   /** Mensajes sin leer que reporta el servidor (grupos). */
   unread?: number;
+  /** Reto 3: canal de anuncios (solo los admins escriben). */
+  channel?: boolean;
 };
 
 export type Account = {

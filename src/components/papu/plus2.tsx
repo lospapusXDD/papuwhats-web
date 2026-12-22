@@ -289,6 +289,7 @@ export function NewGroupDialog({ onClose }: { onClose: () => void }) {
   const [about, setAbout] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
   const [filter, setFilter] = useState("");
+  const [kind, setKind] = useState<"group" | "channel">("group");
   const [error, setError] = useState("");
   const [busy, run] = useBusy();
   const contacts = useMemo(
@@ -297,10 +298,30 @@ export function NewGroupDialog({ onClose }: { onClose: () => void }) {
   );
   const toggle = (nick: string) => setPicked((p) => (p.includes(nick) ? p.filter((x) => x !== nick) : p.length >= 49 ? p : [...p, nick]));
   return (
-    <Sheet title="Nuevo grupo" onClose={onClose} icon={<Users className="size-5 text-amber" />}>
-      <input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} placeholder="Nombre del grupo" className={input} aria-label="Nombre del grupo" />
+    <Sheet title={kind === "channel" ? "Nuevo canal" : "Nuevo grupo"} onClose={onClose} icon={<Users className="size-5 text-amber" />}>
+      <div className="mb-3 flex gap-2" role="radiogroup" aria-label="Tipo">
+        {([
+          ["group", "Grupo", "Todos escriben"],
+          ["channel", "Canal de anuncios", "Solo los admins escriben"],
+        ] as const).map(([id, label, hint]) => (
+          <button
+            key={id}
+            type="button"
+            role="radio"
+            aria-checked={kind === id}
+            onClick={() => setKind(id)}
+            className={cn("flex-1 rounded-2xl border px-3 py-2 text-left", kind === id ? "border-amber bg-amber/10" : "border-line")}
+          >
+            <span className="block text-sm font-semibold">{label}</span>
+            <span className="block text-xs text-mute">{hint}</span>
+          </button>
+        ))}
+      </div>
+      <input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} placeholder={kind === "channel" ? "Nombre del canal" : "Nombre del grupo"} className={input} aria-label="Nombre" />
       <input value={about} onChange={(e) => setAbout(e.target.value)} maxLength={200} placeholder="Descripción (opcional)" className={cn(input, "mt-2")} aria-label="Descripción" />
-      <p className="mt-4 text-sm text-bone-dim">Añade a tus contactos ({picked.length} elegidos)</p>
+      <p className="mt-4 text-sm text-bone-dim">
+        {kind === "channel" ? "Añade a quien quieras ahora (luego compartes el link)" : "Añade a tus contactos"} ({picked.length} elegidos)
+      </p>
       <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Buscar contacto" className={cn(input, "mt-2 h-10")} aria-label="Buscar contacto" />
       <ul className="mt-2 max-h-56 overflow-y-auto">
         {contacts.length === 0 ? <li className="py-3 text-sm text-mute">Primero agrega amigos en PapuWhats.</li> : contacts.map((nick) => (
@@ -319,9 +340,9 @@ export function NewGroupDialog({ onClose }: { onClose: () => void }) {
         <button
           type="button"
           className={btnMain}
-          disabled={busy || name.trim().length < 2 || picked.length === 0}
+          disabled={busy || name.trim().length < 2 || (kind === "group" && picked.length === 0)}
           onClick={() => run(async () => {
-            const r = await Plus2.createGroup(name.trim(), picked, about.trim());
+            const r = await Plus2.createGroup(name.trim(), picked, about.trim(), kind);
             if (!r.ok) return setError(r.error);
             const id = r.data?.group?.id ?? r.data?.id;
             refreshGroupsNow();
@@ -330,7 +351,7 @@ export function NewGroupDialog({ onClose }: { onClose: () => void }) {
             if (id) window.setTimeout(() => openChat(groupChatId(id)), 300);
           })}
         >
-          Crear grupo
+          {kind === "channel" ? "Crear canal" : "Crear grupo"}
         </button>
       </div>
     </Sheet>

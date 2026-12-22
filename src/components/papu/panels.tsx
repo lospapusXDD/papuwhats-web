@@ -11,6 +11,8 @@ import { Avatar } from "@/components/papu/avatar";
 import { DmSafety, GroupInfo, Plus2Settings, Sheet } from "@/components/papu/plus2";
 import { Plus2, canUpload, isGroupChatId, resolveMediaUrl, type ApiStatus } from "@/lib/papu/plus2";
 import { Eye, ImagePlus, Trash2 } from "lucide-react";
+import { Camera } from "lucide-react";
+import { AvatarEditor, PersonalizeButton } from "@/components/papu/plus3";
 
 function useSession() {
   const sessionUserId = usePapu((s) => s.sessionUserId);
@@ -617,6 +619,8 @@ export function Settings() {
   const [name, setName] = useState(account?.name ?? "");
   const [about, setAbout] = useState(data?.about ?? "");
   const [confirmReset, setConfirmReset] = useState(false);
+  const [avatarOpen, setAvatarOpen] = useState(false);
+  const sessionUserId = usePapu((s) => s.sessionUserId);
 
   useEffect(() => {
     setName(account?.name ?? "");
@@ -630,12 +634,23 @@ export function Settings() {
       </header>
       <div className="mx-auto flex max-w-lg flex-col gap-4 px-5 py-4">
         <div className="flex items-center gap-4 rounded-3xl border border-line bg-ink p-4">
-          <Avatar name={name || "Tú"} tone="amber" size="lg" />
+          {PapuApi.getToken() ? (
+            <button type="button" className="relative rounded-full" aria-label="Cambiar foto de perfil" onClick={() => setAvatarOpen(true)}>
+              <Avatar name={name || "Tú"} tone="amber" size="lg" nick={sessionUserId || undefined} />
+              <span className="absolute -right-1 -bottom-1 inline-flex size-7 items-center justify-center rounded-full bg-amber text-ink ring-2 ring-ink">
+                <Camera className="size-3.5" />
+              </span>
+            </button>
+          ) : (
+            <Avatar name={name || "Tú"} tone="amber" size="lg" />
+          )}
           <div className="min-w-0">
             <p className="truncate text-lg font-semibold">{account?.name}</p>
             <p className="truncate text-sm text-mute">{account?.email}</p>
           </div>
         </div>
+        {avatarOpen ? <AvatarEditor name={name || "Tú"} onClose={() => setAvatarOpen(false)} /> : null}
+        <PersonalizeButton />
         <form
           className="rounded-3xl border border-line bg-ink p-4"
           onSubmit={(event) => {
@@ -758,7 +773,7 @@ export function InfoDrawer() {
         <span className="size-11" />
       </header>
       <div className="flex flex-col items-center px-6 pb-6">
-        <Avatar name={chat.title} tone={chat.tone} size="xl" online={chat.presence === "online"} />
+        <Avatar name={chat.title} tone={chat.tone} size="xl" online={chat.presence === "online"} nick={chat.kind === "dm" ? chat.id : undefined} />
         <h2 className="mt-4 text-center font-display text-3xl text-balance">{chat.title}</h2>
         <p className="mt-2 text-center text-sm text-bone-dim">{chat.about}</p>
       </div>

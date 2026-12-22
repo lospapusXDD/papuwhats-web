@@ -165,3 +165,62 @@ describe("searchMessages", () => {
     assert.deepEqual(searchMessages(list, "  "), []);
   });
 });
+
+describe("encuestas del reto 3", () => {
+  const base = { author: "them" as const, senderName: "ana", status: "delivered" as const, body: "" };
+  const poll = { ...base, id: "p", kind: "poll" as const, body: "¿Qué pedimos?", options: ["Pizza", "Sushi", "Tacos"], createdAt: 1 };
+
+  it("con varias respuestas cuenta cada opción y la última elección de cada uno gana", () => {
+    const f = foldMessages([
+      { ...poll, multi: true },
+      { ...base, id: "v1", kind: "vote", targetId: "p", option: 0, picks: [0, 2], createdAt: 2 },
+      { ...base, id: "v2", kind: "vote", author: "me", senderName: undefined, targetId: "p", option: 1, picks: [1, 2], createdAt: 3 },
+      { ...base, id: "v3", kind: "vote", targetId: "p", option: 2, picks: [2], createdAt: 4 },
+    ]);
+    const t = pollTally(f, f.visible[0], 10);
+    assert.deepEqual(t.counts, [0, 1, 2]);
+    assert.equal(t.voters, 2);
+    assert.deepEqual(t.minePicks, [1, 2]);
+    assert.equal(t.closed, false);
+  });
+
+  it("una encuesta de una respuesta ignora picks de más", () => {
+    const f = foldMessages([poll, { ...base, id: "v1", kind: "vote", targetId: "p", option: 1, picks: [0, 1, 2], createdAt: 2 }]);
+    assert.deepEqual(pollTally(f, f.visible[0], 10).counts, [0, 1, 0]);
+  });
+
+  it("cierra por fecha y no cuenta votos después", () => {
+    const f = foldMessages([
+      { ...poll, closesAt: 5 },
+      { ...base, id: "v1", kind: "vote", targetId: "p", option: 0, createdAt: 4 },
+      { ...base, id: "v2", kind: "vote", senderName: "beto", targetId: "p", option: 1, createdAt: 6 },
+    ]);
+    const t = pollTally(f, f.visible[0], 7);
+    assert.deepEqual(t.counts, [1, 0, 0]);
+    assert.equal(t.closed, true);
+  });
+
+  it("solo quien la creó puede cerrarla ya", () => {
+    const f = foldMessages([
+      poll,
+      { ...base, id: "c1", kind: "vote", senderName: "beto", targetId: "p", option: -2, createdAt: 2 },
+      { ...base, id: "v1", kind: "vote", senderName: "beto", targetId: "p", option: 0, createdAt: 3 },
+      { ...base, id: "c2", kind: "vote", targetId: "p", option: -2, createdAt: 4 },
+      { ...base, id: "v2", kind: "vote", senderName: "carla", targetId: "p", option: 1, createdAt: 5 },
+    ]);
+    const t = pollTally(f, f.visible[0], 9);
+    assert.deepEqual(t.counts, [1, 0, 0]);
+    assert.equal(t.closed, true);
+    assert.equal(t.closesAt, 4);
+  });
+
+  it("los campos nuevos se revisan al llegar", () => {
+    const out = sanitizeExtraFields({ fwd: true, sticker: "si", multi: true, closesAt: -3, picks: [1, "x", 99, 2.5, 3], peaks: [0, 50, 300, "a"] });
+    assert.equal(out.fwd, true);
+    assert.equal(out.sticker, undefined);
+    assert.equal(out.multi, true);
+    assert.equal(out.closesAt, undefined);
+    assert.deepEqual(out.picks, [1, 3]);
+    assert.deepEqual(out.peaks, [4, 50, 100]);
+  });
+});

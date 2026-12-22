@@ -15,7 +15,7 @@ export type Res<T> = { ok: true; data: T } | { ok: false; error: string; status:
 
 const NOT_READY = "Esto se está activando en el servidor. Prueba en un rato.";
 
-async function call<T>(method: string, path: string, body?: unknown, extraHeaders?: Record<string, string>): Promise<Res<T>> {
+export async function call<T>(method: string, path: string, body?: unknown, extraHeaders?: Record<string, string>): Promise<Res<T>> {
   let res: Response;
   try {
     const headers = { ...(PapuApi.getHeaders() as Record<string, string>), ...(extraHeaders || {}) };
@@ -146,6 +146,8 @@ export type ApiGroup = {
   last_message?: string | null;
   last_message_at?: string | null;
   unread_count?: number;
+  /** Reto 3: "channel" = canal de anuncios. */
+  kind?: "group" | "channel";
 };
 export type ApiGroupMember = { nick: string; role: "admin" | "member"; joined_at?: string };
 export type ApiGroupMessage = { id: number; from_nick: string; msg: string; created_at: string };
@@ -180,7 +182,8 @@ export const Plus2 = {
     const r = await call<any>("GET", "/papuwhats/groups/" + id);
     return r.ok ? { ok: true, data: { group: r.data.group ?? r.data, members: list<ApiGroupMember>(r.data, "members") } } : r;
   },
-  createGroup: (name: string, members: string[], about = "") => call<any>("POST", "/papuwhats/groups", { name, about, members }),
+  createGroup: (name: string, members: string[], about = "", kind: "group" | "channel" = "group") =>
+    call<any>("POST", "/papuwhats/groups", kind === "channel" ? { name, about, members, kind } : { name, about, members }),
   updateGroup: (id: number, patch: { name?: string; about?: string }) => call<any>("PATCH", "/papuwhats/groups/" + id, patch),
   addMember: (id: number, nick: string) => call<any>("POST", "/papuwhats/groups/" + id + "/members", { nick }),
   removeMember: (id: number, nick: string) => call<any>("DELETE", "/papuwhats/groups/" + id + "/members/" + encodeURIComponent(nick)),

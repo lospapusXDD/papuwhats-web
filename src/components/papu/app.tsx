@@ -3,6 +3,7 @@ import { AuthScreen } from "@/components/papu/auth-screen";
 import { Messenger } from "@/components/papu/messenger";
 import { usePapu } from "@/lib/papu/store";
 import { startLive } from "@/lib/papu/plus2-live";
+import { startPlus3 } from "@/lib/papu/plus3-live";
 
 export function PapuRoot() {
   const sessionUserId = usePapu((s) => s.sessionUserId);
@@ -13,6 +14,7 @@ export function PapuRoot() {
     const unsub = usePapu.persist.onFinishHydration(finish);
     void usePapu.persist.rehydrate();
     startLive();
+    startPlus3();
     return unsub;
   }, []);
 

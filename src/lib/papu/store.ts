@@ -3,12 +3,13 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import { playConnect, playReceive, playSend, startRing, stopRing } from "@/lib/papu/audio";
 import { craftReply } from "@/lib/papu/replies";
 import { DEMO_EMAIL, DEMO_ID, DEMO_PASSWORD, demoAccount, demoData, freshData } from "@/lib/papu/seed";
-import { PapuApi, type ApiMessage } from "@/lib/papu/api";
+import { PapuApi, getBaseUrl, type ApiMessage } from "@/lib/papu/api";
 import { initCallPeer, cleanupCall, setLocalAudioMuted, setLocalCameraEnabled } from "@/lib/papu/webrtc";
 import { notifyUser } from "@/lib/papu/notify";
 import { isControl, isKnownKind, kindPreview, sanitizeExtraFields } from "@/lib/papu/extras";
 import type { Account, AppView, Chat, LiveCall, Message, PendingAuth, Tone, UserData } from "@/lib/papu/types";
 import { Plus2, groupChatId, groupIdOf, isGroupChatId, resolveMediaUrl, type ApiGroup } from "@/lib/papu/plus2";
+import { isMutedNow } from "@/lib/papu/plus3";
 
 const lastSeenConvs = new Map<string, number>();
 const lastSeenIncomingReqs = new Set<string>();
@@ -33,6 +34,27 @@ async function apiSend(chatId: string, payload: string): Promise<{ id: number | 
     return r.ok && r.data && r.data.id != null ? { id: r.data.id } : null;
   }
   return await PapuApi.sendMessage(chatId, payload);
+}
+
+/** Reto 3: el texto que se manda al reenviar (siempre con fwd: true). */
+export function forwardPayload(message: Message): string | null {
+  const base = getBaseUrl();
+  const path = (url?: string) => (url && base && url.startsWith(base + "/papuwhats/media/") ? url.slice(base.length) : url);
+  if (message.kind === "text") return JSON.stringify({ kind: "text", body: message.body, fwd: true });
+  if (message.kind === "image" || message.kind === "video" || message.kind === "voice" || message.kind === "file") {
+    if (!message.mediaUrl) return null;
+    return JSON.stringify({
+      kind: message.kind,
+      body: message.body,
+      mediaUrl: path(message.mediaUrl),
+      mediaName: message.mediaName,
+      durationMs: message.durationMs,
+      ...(message.peaks?.length ? { peaks: message.peaks } : {}),
+      ...(message.sticker ? { sticker: true } : {}),
+      fwd: true,
+    });
+  }
+  return null;
 }
 
 /** Trae los mensajes de un DM o de un grupo, ya convertidos. */
@@ -69,7 +91,8 @@ function groupToChat(g: ApiGroup, existing: Chat | undefined): Chat {
     members: existing?.members ?? [],
     messages: existing ? existing.messages : [],
     lastReadAt: existing ? existing.lastReadAt : 0,
-    presenceText: count ? count + " miembros" : "Grupo",
+    presenceText: g.kind === "channel" ? (count ? "Canal · " + count + " miembros" : "Canal de anuncios") : count ? count + " miembros" : "Grupo",
+    channel: g.kind === "channel",
     myRole: g.role === "admin" ? "admin" : "member",
     unread: Number(g.unread_count) || 0,
   };
@@ -108,13 +131,16 @@ type PapuState = {
   updateProfile: (name: string, about: string) => void;
   setMyStatus: (text: string) => void;
   sendText: (body: string) => void;
-  sendMedia: (input: { kind: "image" | "file" | "voice" | "video"; body: string; mediaUrl?: string; mediaName?: string; durationMs?: number }) => void;
+  sendMedia: (input: { kind: "image" | "file" | "voice" | "video"; body: string; mediaUrl?: string; mediaName?: string; durationMs?: number; peaks?: number[]; sticker?: boolean }) => void;
   deleteMessage: (chatId: string, messageId: string) => void;
   sendStructured: (input: StructuredInput) => Promise<boolean>;
   react: (targetId: string, emoji: string) => void;
-  vote: (pollId: string, option: number) => void;
+  vote: (pollId: string, option: number, picks?: number[]) => void;
+  closePoll: (pollId: string) => void;
   editMessage: (targetId: string, body: string) => void;
-  createPoll: (question: string, options: string[]) => void;
+  createPoll: (question: string, options: string[], extra?: { multi?: boolean; closesAt?: number }) => void;
+  /** Reto 3: reenvía un mensaje a otros chats. Devuelve cuántos se enviaron. */
+  forwardTo: (message: Message, chatIds: string[]) => Promise<number>;
   sendPayment: (amount: number, note: string) => Promise<{ ok: true } | { ok: false; error: string }>;
   startOutgoing: (chatId: string, kind: "voice" | "video") => void;
   startIncoming: (chatId: string) => void;
@@ -638,7 +664,7 @@ export const usePapu = create<PapuState>()(
                 ...data,
                 chats: data.chats.map((c) => (c.id === chatId ? { ...c, messages: c.messages.concat(incoming) } : c)),
               }));
-              if (soundOn(get) && !chat.muted) playReceive();
+              if (soundOn(get) && !chat.muted && !isMutedNow(chat.id)) playReceive();
             }, 1200);
           }
         }
@@ -676,6 +702,8 @@ export const usePapu = create<PapuState>()(
             mediaUrl: input.mediaUrl,
             mediaName: input.mediaName,
             durationMs: input.durationMs,
+            ...(input.peaks && input.peaks.length ? { peaks: input.peaks } : {}),
+            ...(input.sticker ? { sticker: true } : {}),
             replyId,
           });
           const apiMsg = await apiSend(chatId, payload);
@@ -725,7 +753,7 @@ export const usePapu = create<PapuState>()(
         const token = PapuApi.getToken();
         if (!token || isLocalChat(chatId)) return true;
         const payload: Record<string, unknown> = { kind: input.kind, body: input.body };
-        for (const key of ["targetId", "emoji", "options", "option", "amount"] as const) {
+        for (const key of ["targetId", "emoji", "options", "option", "amount", "multi", "closesAt", "picks"] as const) {
           if (input[key] !== undefined) payload[key] = input[key];
         }
         if (replyId) payload.replyId = replyId;
@@ -754,8 +782,27 @@ export const usePapu = create<PapuState>()(
         void get().sendStructured({ kind: "reaction", body: "", targetId, emoji });
       },
 
-      vote: (pollId, option) => {
-        void get().sendStructured({ kind: "vote", body: "", targetId: pollId, option });
+      vote: (pollId, option, picks) => {
+        void get().sendStructured({ kind: "vote", body: "", targetId: pollId, option, ...(picks ? { picks } : {}) });
+      },
+
+      closePoll: (pollId) => {
+        void get().sendStructured({ kind: "vote", body: "", targetId: pollId, option: -2 });
+      },
+
+      forwardTo: async (message, chatIds) => {
+        const me = get().sessionUserId;
+        if (!me || !PapuApi.getToken()) return 0;
+        const payload = forwardPayload(message);
+        if (!payload) return 0;
+        let sent = 0;
+        for (const chatId of chatIds.slice(0, 5)) {
+          if (isLocalChat(chatId)) continue;
+          const r = await apiSend(chatId, payload);
+          if (r) sent += 1;
+        }
+        if (sent) void get().syncFromApi();
+        return sent;
       },
 
       editMessage: (targetId, body) => {
@@ -764,8 +811,14 @@ export const usePapu = create<PapuState>()(
         void get().sendStructured({ kind: "edit", body: clean, targetId });
       },
 
-      createPoll: (question, options) => {
-        void get().sendStructured({ kind: "poll", body: question, options });
+      createPoll: (question, options, extra) => {
+        void get().sendStructured({
+          kind: "poll",
+          body: question,
+          options,
+          ...(extra?.multi ? { multi: true } : {}),
+          ...(extra?.closesAt ? { closesAt: extra.closesAt } : {}),
+        });
       },
 
       sendPayment: async (amount, note) => {
@@ -882,7 +935,7 @@ export const usePapu = create<PapuState>()(
                     },
               ),
             }));
-            if (soundOn(get) && !chat.muted) playReceive();
+            if (soundOn(get) && !chat.muted && !isMutedNow(chat.id)) playReceive();
           }
           set({ call: null });
         }, 20000);
@@ -1110,7 +1163,7 @@ export const usePapu = create<PapuState>()(
             const lastAt = g.last_message_at ? new Date(g.last_message_at).getTime() : 0;
             const prevAt = lastSeenGroups.get(cid) || 0;
             const chatState = current(get)?.data.chats.find((c) => c.id === cid);
-            if (cid !== activeChat && (Number(g.unread_count) || 0) > 0 && lastAt > prevAt && prevAt > 0 && !chatState?.muted) {
+            if (cid !== activeChat && (Number(g.unread_count) || 0) > 0 && lastAt > prevAt && prevAt > 0 && !chatState?.muted && !isMutedNow(cid)) {
               if (soundOn(get)) playReceive();
               void notifyUser("👥 " + String(g.name || "Grupo"), { body: "Nuevo mensaje en el grupo", tag: "grp-" + g.id });
             }
@@ -1122,7 +1175,9 @@ export const usePapu = create<PapuState>()(
             const unread = Number(c.unread_count) || 0;
             const lastAt = new Date(c.last_message_at).getTime();
             const prevAt = lastSeenConvs.get(c.contact) || 0;
-            if (c.contact !== activeChat && unread > 0 && lastAt > prevAt && prevAt > 0) {
+            const dmState = current(get)?.data.chats.find((x) => x.id === c.contact);
+            const dmMuted = !!dmState?.muted || isMutedNow(c.contact);
+            if (c.contact !== activeChat && unread > 0 && lastAt > prevAt && prevAt > 0 && !dmMuted) {
               if (soundOn(get)) playReceive();
               let bodyPreview = `Nuevo mensaje de ${c.contact}`;
               if (c.last_message) {
@@ -1155,7 +1210,7 @@ export const usePapu = create<PapuState>()(
               const lastNew = formattedMsgs[formattedMsgs.length - 1];
 
               if (lastNew && lastNew.author === "them" && (!lastPrev || String(lastPrev.id) !== String(lastNew.id))) {
-                if (soundOn(get) && !curChat?.muted) {
+                if (soundOn(get) && !curChat?.muted && !isMutedNow(activeChat)) {
                   playReceive();
                 }
                 void notifyUser(curChat?.title || lastNew.senderName || "PapuWhats", {

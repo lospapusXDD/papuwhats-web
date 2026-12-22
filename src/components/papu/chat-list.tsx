@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { BellOff, Check, CheckCheck, Loader2, MessageSquare, Pin, Search, UserCheck, UserPlus, UserX, Users, X } from "lucide-react";
+import { Archive, ArrowLeft, BellOff, Check, CheckCheck, Link2, Loader2, Megaphone, MessageSquare, Pin, Search, UserCheck, UserPlus, UserX, Users, X } from "lucide-react";
+import { JoinDialog } from "@/components/papu/plus3";
+import { DEFAULT_CHAT_PREFS, isMutedNow, prefKey, useChatPrefs } from "@/lib/papu/plus3";
+import { useStyle } from "@/lib/papu/style";
 import { NewGroupDialog } from "@/components/papu/plus2";
 import { cn } from "@/lib/cn";
 import { lastMessage, listTime, previewText, unreadCount } from "@/lib/papu/format";
@@ -25,11 +28,19 @@ export function ChatList() {
   const [chip, setChip] = useState<(typeof chips)[number]["id"]>("all");
   const [modalOpen, setModalOpen] = useState(false);
   const [groupOpen, setGroupOpen] = useState(false);
+  const [joinOpen, setJoinOpen] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
+  const chatPrefs = useChatPrefs((s) => s.prefs);
+  const density = useStyle((s) => s.prefs.listDensity);
+  const showPreview = useStyle((s) => s.prefs.listPreview);
+  const isArchived = (id: string) => (chatPrefs[prefKey(id)] ?? DEFAULT_CHAT_PREFS).archived;
 
+  const archivedCount = useMemo(() => (data?.chats ?? []).filter((c) => isArchived(c.id)).length, [data?.chats, chatPrefs]);
   const chats = useMemo(() => {
     const list = data?.chats ?? [];
     const q = query.trim().toLowerCase();
     return list
+      .filter((chat) => (q ? true : showArchived ? isArchived(chat.id) : !isArchived(chat.id)))
       .filter((chat) => {
         if (chip === "unread" && unreadCount(chat) === 0) return false;
         if (chip === "groups" && chat.kind !== "group") return false;
@@ -41,7 +52,7 @@ export function ChatList() {
         if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
         return (lastMessage(b)?.createdAt ?? 0) - (lastMessage(a)?.createdAt ?? 0);
       });
-  }, [chip, data?.chats, query]);
+  }, [chip, data?.chats, query, showArchived, chatPrefs]);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-panel">
@@ -52,6 +63,17 @@ export function ChatList() {
             <p className="text-sm text-mute">{account?.name}</p>
           </div>
           <span className="flex items-center gap-2">
+          {PapuApi.getToken() ? (
+            <button
+              type="button"
+              onClick={() => setJoinOpen(true)}
+              title="Unirse con link"
+              aria-label="Unirse con link"
+              className="inline-flex size-10 items-center justify-center rounded-full border border-line bg-ink text-amber transition-transform hover:scale-105 active:scale-95"
+            >
+              <Link2 className="size-5" />
+            </button>
+          ) : null}
           {PapuApi.getToken() ? (
             <button
               type="button"
@@ -100,7 +122,23 @@ export function ChatList() {
         </div>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {chats.length === 0 ? (
+        {showArchived ? (
+          <button type="button" className="flex w-full items-center gap-3 border-b border-line px-4 py-3 text-left text-sm font-semibold text-amber hover:bg-panel-2" onClick={() => setShowArchived(false)}>
+            <ArrowLeft className="size-4" />
+            Archivados ({archivedCount})
+          </button>
+        ) : archivedCount > 0 && !query.trim() ? (
+          <button type="button" className="flex w-full items-center gap-3 border-b border-line px-4 py-3 text-left hover:bg-panel-2" onClick={() => setShowArchived(true)}>
+            <span className="inline-flex size-10 items-center justify-center rounded-full bg-ink text-amber">
+              <Archive className="size-5" />
+            </span>
+            <span className="flex-1 font-semibold">Archivados</span>
+            <span className="text-sm tabular-nums text-mute">{archivedCount}</span>
+          </button>
+        ) : null}
+        {chats.length === 0 && showArchived ? (
+          <p className="px-6 py-10 text-center text-sm text-mute">No tienes chats archivados.</p>
+        ) : chats.length === 0 ? (
           <div className="flex flex-col items-center justify-center px-6 py-12 text-center text-mute">
             <p className="text-base font-medium text-bone-dim">No hay chats aún</p>
             <p className="mt-1 text-xs">Usa el botón de arriba (+) para añadir contactos o iniciar una conversación.</p>
@@ -115,18 +153,19 @@ export function ChatList() {
           </div>
         ) : (
           chats.map((chat) => (
-            <ChatRow key={chat.id} chat={chat} active={chat.id === activeChatId} onOpen={() => openChat(chat.id)} />
+            <ChatRow key={chat.id} chat={chat} active={chat.id === activeChatId} onOpen={() => openChat(chat.id)} compact={density === "compact"} preview={showPreview} />
           ))
         )}
       </div>
 
       {groupOpen ? <NewGroupDialog onClose={() => setGroupOpen(false)} /> : null}
+      {joinOpen ? <JoinDialog onClose={() => setJoinOpen(false)} /> : null}
       {modalOpen ? <AddContactModal onClose={() => setModalOpen(false)} onSelect={(nick) => openChat(nick)} /> : null}
     </div>
   );
 }
 
-function ChatRow({ chat, active, onOpen }: { chat: Chat; active: boolean; onOpen: () => void }) {
+function ChatRow({ chat, active, onOpen, compact, preview = true }: { chat: Chat; active: boolean; onOpen: () => void; compact?: boolean; preview?: boolean }) {
   // Último mensaje visible, con su texto editado si lo cambiaron.
   const last = useMemo(() => {
     const visible = foldMessages(chat.messages).visible;
@@ -138,19 +177,23 @@ function ChatRow({ chat, active, onOpen }: { chat: Chat; active: boolean; onOpen
       type="button"
       onClick={onOpen}
       className={cn(
-        "flex w-full items-center gap-3 border-b border-line px-4 py-3 text-left transition-colors duration-150 cursor-pointer",
+        "flex w-full items-center gap-3 border-b border-line px-4 text-left transition-colors duration-150 cursor-pointer",
+        compact ? "py-2" : "py-3",
         active ? "bg-ink" : "hover:bg-panel-2",
       )}
     >
-      <Avatar name={chat.title} tone={chat.tone} online={chat.presence === "online"} />
+      <Avatar name={chat.title} tone={chat.tone} online={chat.presence === "online"} size={compact ? "sm" : "md"} nick={chat.kind === "dm" ? chat.id : undefined} />
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline justify-between gap-3">
-          <span className={cn("truncate font-semibold", unread ? "text-bone" : "text-bone")}>{chat.title}</span>
+          <span className={cn("flex min-w-0 items-center gap-1.5 truncate font-semibold", unread ? "text-bone" : "text-bone")}>
+            {chat.channel ? <Megaphone className="size-3.5 shrink-0 text-amber" aria-label="Canal" /> : null}
+            <span className="truncate">{chat.title}</span>
+          </span>
           <span className={cn("shrink-0 text-xs tabular-nums", unread ? "text-amber" : "text-mute")}>
             {last ? listTime(last.createdAt) : ""}
           </span>
         </span>
-        <span className="mt-1 flex items-center gap-2">
+        <span className={cn("flex items-center gap-2", compact ? "mt-0.5" : "mt-1")}>
           {last?.author === "me" && last.kind !== "call" ? (
             last.status === "read" ? (
               <CheckCheck className="size-4 shrink-0 text-amber" aria-label="Leído" />
@@ -160,9 +203,11 @@ function ChatRow({ chat, active, onOpen }: { chat: Chat; active: boolean; onOpen
               <Check className="size-4 shrink-0 text-mute" aria-label="Enviado" />
             )
           ) : null}
-          <span className={cn("truncate text-sm", unread ? "text-bone-dim" : "text-mute")}>{last ? previewText(last) : "Sin mensajes"}</span>
+          <span className={cn("truncate text-sm", unread ? "text-bone-dim" : "text-mute")}>
+            {!preview ? (unread ? (unread === 1 ? "1 mensaje nuevo" : unread + " mensajes nuevos") : "") : last ? previewText(last) : "Sin mensajes"}
+          </span>
           <span className="ml-auto flex shrink-0 items-center gap-1">
-            {chat.muted ? <BellOff className="size-3.5 text-mute" aria-label="Silenciado" /> : null}
+            {chat.muted || isMutedNow(chat.id) ? <BellOff className="size-3.5 text-mute" aria-label="Silenciado" /> : null}
             {chat.pinned ? <Pin className="size-3.5 text-mute" aria-label="Fijado" /> : null}
             {unread > 0 ? (
               <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-amber px-1 text-xs font-semibold text-ink tabular-nums">

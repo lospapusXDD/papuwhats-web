@@ -31,6 +31,13 @@ import {
   Trash2,
   Video,
   X,
+  Forward,
+  Sticker,
+  Palette,
+  Link2,
+  BellOff,
+  Archive,
+  Megaphone,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { unlockAudio } from "@/lib/papu/audio";
@@ -44,6 +51,24 @@ import { PapuApi } from "@/lib/papu/api";
 import { Plus2, canUpload, isGroupChatId } from "@/lib/papu/plus2";
 import { loadChatExtras, notifyTyping, starKey, toggleStar, togglePinMessage, useLive } from "@/lib/papu/plus2-live";
 import { BlockedNotice, EphemeralBanner, EphemeralDialog, PinnedBar, ReportDialog, ScheduleDialog } from "@/components/papu/plus2";
+import { ChatLookDialog, ForwardDialog, InviteDialog, MentionSuggest, MuteDialog, StickerSheet, canInvite, saveStickerFrom } from "@/components/papu/plus3";
+import {
+  DEFAULT_CHAT_PREFS,
+  applyMention,
+  chatSurfaceStyle,
+  mentionAt,
+  mentionSuggestions,
+  muteLabel,
+  nextSpeed,
+  peaksFor,
+  prefKey,
+  saveSpeed,
+  savedSpeed,
+  useChatPrefs,
+} from "@/lib/papu/plus3";
+import { ensureAvatars } from "@/lib/papu/plus3-live";
+import { groupIdOf } from "@/lib/papu/plus2";
+import { forwardPayload } from "@/lib/papu/store";
 import {
   ChatSearchBar,
   EditBar,
@@ -76,6 +101,7 @@ export function Thread() {
   const toggleMute = usePapu((s) => s.toggleMute);
   const react = usePapu((s) => s.react);
   const vote = usePapu((s) => s.vote);
+  const closePoll = usePapu((s) => s.closePoll);
   const editMessage = usePapu((s) => s.editMessage);
   const createPoll = usePapu((s) => s.createPoll);
   const sendPayment = usePapu((s) => s.sendPayment);
@@ -116,6 +142,35 @@ export function Thread() {
   const pinsHere = useLive((s) => (activeChatId ? s.pins[activeChatId] : undefined));
   const starredKeys = useLive((s) => s.starredKeys);
   const isGroup = !!activeChatId && isGroupChatId(activeChatId);
+  // Reto 3
+  const [forwardFor, setForwardFor] = useState<Message | null>(null);
+  const [stickerOpen, setStickerOpen] = useState(false);
+  const [lookOpen, setLookOpen] = useState(false);
+  const [muteOpen, setMuteOpen] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [members, setMembers] = useState<{ nick: string; role: string }[]>([]);
+  const [caret, setCaret] = useState(0);
+  const [flashId, setFlashId] = useState<string | null>(null);
+  const chatPrefs = useChatPrefs((s) => (activeChatId ? s.prefs[prefKey(activeChatId)] : undefined)) ?? DEFAULT_CHAT_PREFS;
+  const setChatPrefs = useChatPrefs((s) => s.set);
+  const surface = useMemo(() => chatSurfaceStyle(chatPrefs), [chatPrefs]);
+
+  useEffect(() => {
+    setMembers([]);
+    if (!activeChatId || isDemo || !isGroupChatId(activeChatId)) return;
+    const gid = groupIdOf(activeChatId);
+    if (!gid) return;
+    let alive = true;
+    void Plus2.group(gid).then((r) => {
+      if (!alive || !r.ok) return;
+      const list = (r.data.members || []).map((m) => ({ nick: m.nick, role: m.role }));
+      setMembers(list);
+      ensureAvatars(list.map((m) => m.nick));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [activeChatId, isDemo]);
 
   useEffect(() => {
     if (!activeChatId || isDemo) return;
@@ -182,6 +237,36 @@ export function Thread() {
   }
 
   const reply = folded.visible.find((message) => message.id === replyId);
+  const amAdmin = chat.myRole === "admin";
+  const channelLocked = !!chat.channel && !amAdmin && !isDemo;
+  const mention = isGroup && !channelLocked ? mentionAt(text, caret) : null;
+  const mentionOptions = mention
+    ? [...(amAdmin && "todos".startsWith(mention.query.toLowerCase()) ? ["todos"] : []), ...mentionSuggestions(members.map((m) => m.nick), mention.query, sessionUserId || "")].slice(0, 6)
+    : [];
+  const timedMute = muteLabel(chatPrefs.mutedUntil);
+
+  function jumpTo(id: string) {
+    const node = document.getElementById("msg-" + id);
+    if (!node) {
+      setNotice("Ese mensaje es más viejo que los que se ven aquí.");
+      return;
+    }
+    node.scrollIntoView({ block: "center", behavior: "smooth" });
+    setFlashId(id);
+    window.setTimeout(() => setFlashId((cur) => (cur === id ? null : cur)), 1600);
+  }
+
+  function pickMention(nick: string) {
+    const next = applyMention(text, caret, nick);
+    setText(next.text);
+    setCaret(next.caret);
+    window.requestAnimationFrame(() => {
+      const node = textRef.current;
+      if (!node) return;
+      node.focus();
+      node.setSelectionRange(next.caret, next.caret);
+    });
+  }
   const selectedMsg = selected ? folded.visible.find((m) => m.id === selected) : undefined;
   const editingMsg = editingId ? folded.visible.find((m) => m.id === editingId) : undefined;
 
@@ -325,7 +410,13 @@ export function Thread() {
       return;
     }
     const mediaUrl = up ? up.url : await blobToDataUrl(blob);
-    sendMedia({ kind: "voice", body: "Nota de voz", mediaUrl, durationMs });
+    let peaks: number[] = [];
+    try {
+      peaks = await peaksFor(blob, 40);
+    } catch {
+      /* sin onda: se dibuja una genérica */
+    }
+    sendMedia({ kind: "voice", body: "Nota de voz", mediaUrl, durationMs, peaks });
   }
 
   function cancelRecording() {
@@ -338,6 +429,7 @@ export function Thread() {
     <div
       key={chat.id}
       className="animate-thread-in flex h-full min-h-0 flex-col"
+      style={surface.vars as React.CSSProperties}
       onDragOver={(event) => event.preventDefault()}
       onDrop={(event) => {
         event.preventDefault();
@@ -350,7 +442,7 @@ export function Thread() {
           <ArrowLeft className="size-5" />
         </button>
         <button type="button" className="flex min-w-0 flex-1 items-center gap-3 rounded-2xl px-1 py-1 text-left" onClick={() => setInfo(!infoOpen)}>
-          <Avatar name={chat.title} tone={chat.tone} size="sm" online={chat.presence === "online"} />
+          <Avatar name={chat.title} tone={chat.tone} size="sm" online={chat.presence === "online"} nick={chat.kind === "dm" ? chat.id : undefined} />
           <span className="min-w-0">
             <span className="block truncate font-semibold">{chat.title}</span>
             <span className={cn("block truncate text-xs", chat.presence === "online" ? "text-amber" : "text-mute")}>
@@ -386,7 +478,24 @@ export function Thread() {
               <MenuItem label="Datos del chat" onClick={() => { setInfo(true); setMenu(false); }} />
               <MenuItem label="Buscar en el chat" icon={<Search className="size-4 text-amber" />} onClick={() => { setSearchOpen(true); setMenu(false); }} />
               <MenuItem label={chat.pinned ? "Quitar fijado" : "Fijar chat"} onClick={() => { togglePin(chat.id); setMenu(false); }} />
-              <MenuItem label={chat.muted ? "Activar sonido" : "Silenciar"} onClick={() => { toggleMute(chat.id); setMenu(false); }} />
+              {isDemo ? (
+                <MenuItem label={chat.muted ? "Activar sonido" : "Silenciar"} onClick={() => { toggleMute(chat.id); setMenu(false); }} />
+              ) : (
+                <MenuItem label={timedMute || chat.muted ? "Silenciado…" : "Silenciar"} icon={<BellOff className="size-4 text-amber" />} onClick={() => { setMuteOpen(true); setMenu(false); }} />
+              )}
+              <MenuItem label="Tema y fondo" icon={<Palette className="size-4 text-amber" />} onClick={() => { setLookOpen(true); setMenu(false); }} />
+              {!isDemo ? (
+                <MenuItem
+                  label={chatPrefs.archived ? "Desarchivar chat" : "Archivar chat"}
+                  icon={<Archive className="size-4 text-amber" />}
+                  onClick={() => {
+                    setMenu(false);
+                    const archived = !chatPrefs.archived;
+                    void setChatPrefs(chat.id, { archived }).then((err) => setNotice(err || (archived ? "Chat archivado. Está arriba en tu lista, en Archivados." : "Chat desarchivado.")));
+                  }}
+                />
+              ) : null}
+              {canInvite(chat) ? <MenuItem label="Invitar con link o QR" icon={<Link2 className="size-4 text-amber" />} onClick={() => { setInviteOpen(true); setMenu(false); }} /> : null}
               {!isDemo ? (
                 <>
                   <MenuItem label="Mensajes temporales" icon={<Timer className="size-4 text-amber" />} onClick={() => { setEphOpen(true); setMenu(false); }} />
@@ -426,7 +535,7 @@ export function Thread() {
         />
       ) : null}
 
-      <div ref={scroller} className="thread-bg min-h-0 flex-1 overflow-y-auto px-3 py-4 md:px-8">
+      <div ref={scroller} className="thread-bg min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3 py-4 md:px-8" style={surface.background ? { background: surface.background } : undefined}>
         <div className="mx-auto flex max-w-3xl flex-col gap-2">
           {!isDemo ? <EphemeralBanner chatId={chat.id} onOpen={() => setEphOpen(true)} /> : null}
           {folded.visible.map((message, index) => {
@@ -453,9 +562,13 @@ export function Thread() {
                   highlight={searchOpen ? searchQuery : ""}
                   current={currentMatch === message.id}
                   onToggleReaction={(emoji) => toggleReaction(message.id, emoji)}
-                  onVote={(option) => vote(message.id, option)}
+                  onVote={(option, picks) => vote(message.id, option, picks)}
+                  onClosePoll={() => closePoll(message.id)}
                   starred={!!starredKeys[starKey(chat.id, message.id)]}
                   pinned={!!pinsHere?.some((p) => String(p.message_id) === message.id)}
+                  onSwipeReply={channelLocked ? undefined : () => { setReply(message.id); textRef.current?.focus(); }}
+                  onJump={jumpTo}
+                  flash={flashId === message.id}
                 />
                 )}
               </div>
@@ -479,10 +592,32 @@ export function Thread() {
               onMore={() => setReactFor(selected)}
             />
           ) : null}
-          <button type="button" className="inline-flex h-10 items-center gap-2 rounded-full px-3 text-sm text-bone" onClick={() => { setReply(selected); setSelected(null); }}>
-            <CornerUpLeft className="size-4" aria-hidden="true" />
-            Responder
-          </button>
+          {!channelLocked ? (
+            <button type="button" className="inline-flex h-10 items-center gap-2 rounded-full px-3 text-sm text-bone" onClick={() => { setReply(selected); setSelected(null); }}>
+              <CornerUpLeft className="size-4" aria-hidden="true" />
+              Responder
+            </button>
+          ) : null}
+          {!isDemo && forwardPayload(selectedMsg) ? (
+            <button type="button" className="inline-flex h-10 items-center gap-2 rounded-full px-3 text-sm text-bone" onClick={() => { setForwardFor(selectedMsg); setSelected(null); }}>
+              <Forward className="size-4" aria-hidden="true" />
+              Reenviar
+            </button>
+          ) : null}
+          {!isDemo && selectedMsg.sticker && selectedMsg.author !== "me" ? (
+            <button
+              type="button"
+              className="inline-flex h-10 items-center gap-2 rounded-full px-3 text-sm text-bone"
+              onClick={() => {
+                const msg = selectedMsg;
+                setSelected(null);
+                void saveStickerFrom(msg).then((err) => setNotice(err || "Sticker guardado en Mis stickers ✅"));
+              }}
+            >
+              <Sticker className="size-4" aria-hidden="true" />
+              Guardar sticker
+            </button>
+          ) : null}
           {selectedMsg.kind === "text" || selectedMsg.kind === "poll" ? (
             <button
               type="button"
@@ -572,8 +707,14 @@ export function Thread() {
         ) : null}
         {!isDemo ? <BlockedNotice chat={chat} /> : null}
         {notice ? <p className="mx-auto mb-2 max-w-3xl text-sm text-clay-bright">{notice}</p> : null}
+        <MentionSuggest options={mentionOptions} onPick={pickMention} />
         <div className="mx-auto flex max-w-3xl items-end gap-2">
-          {recording ? (
+          {channelLocked ? (
+            <p className="flex h-12 flex-1 items-center justify-center gap-2 rounded-full bg-ink px-4 text-center text-sm text-bone-dim">
+              <Megaphone className="size-4 shrink-0 text-amber" aria-hidden="true" />
+              Solo los admins escriben en este canal. Puedes reaccionar y votar.
+            </p>
+          ) : recording ? (
             <div className="flex h-12 flex-1 items-center gap-3 rounded-full bg-ink px-4">
               <span className="rec-dot size-2.5 rounded-full bg-clay-bright" />
               <span className="text-sm tabular-nums">{formatDuration(elapsed)}</span>
@@ -599,6 +740,7 @@ export function Thread() {
                     <MenuItem label="Archivo" icon={<FileText className="size-4 text-amber" />} onClick={() => { setAttach(false); fileRef.current?.click(); }} />
                     <MenuItem label="Cámara" icon={<Camera className="size-4 text-amber" />} onClick={() => { setAttach(false); cameraRef.current?.click(); }} />
                     <MenuItem label="Encuesta" icon={<BarChart3 className="size-4 text-amber" />} onClick={() => { setAttach(false); setPollOpen(true); }} />
+                    {!isDemo ? <MenuItem label="Sticker" icon={<Sticker className="size-4 text-amber" />} onClick={() => { setAttach(false); setStickerOpen(true); }} /> : null}
                     {!isDemo ? <MenuItem label="Programar mensaje" icon={<CalendarClock className="size-4 text-amber" />} onClick={() => { setAttach(false); setSchedOpen(true); }} /> : null}
                     {chat.kind === "dm" ? (
                       <MenuItem label="Enviar PPC" icon={<Coins className="size-4 text-amber" />} onClick={() => { setAttach(false); setPayOpen(true); }} />
@@ -626,9 +768,16 @@ export function Thread() {
                 aria-label="Mensaje"
                 onChange={(event) => {
                   setText(event.target.value);
+                  setCaret(event.target.selectionStart ?? event.target.value.length);
                   if (event.target.value.trim() && !isDemo) notifyTyping(chat.id);
                 }}
+                onSelect={(event) => setCaret((event.target as HTMLTextAreaElement).selectionStart ?? 0)}
                 onKeyDown={(event) => {
+                  if (mentionOptions.length && (event.key === "Enter" || event.key === "Tab") && !event.shiftKey) {
+                    event.preventDefault();
+                    pickMention(mentionOptions[0]);
+                    return;
+                  }
                   if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                     event.preventDefault();
                     sendText(text);
@@ -671,7 +820,7 @@ export function Thread() {
           }}
         />
       </footer>
-      {pollOpen ? <PollComposer onCreate={createPoll} onClose={() => setPollOpen(false)} /> : null}
+      {pollOpen ? <PollComposer onCreate={(q, o, extra) => createPoll(q, o, extra)} onClose={() => setPollOpen(false)} /> : null}
       {ephOpen ? <EphemeralDialog chat={chat} onClose={() => setEphOpen(false)} /> : null}
       {schedOpen ? (
         <ScheduleDialog
@@ -684,6 +833,11 @@ export function Thread() {
           }}
         />
       ) : null}
+      {forwardFor ? <ForwardDialog message={forwardFor} onClose={() => setForwardFor(null)} onDone={(t) => setNotice(t)} /> : null}
+      {stickerOpen ? <StickerSheet onClose={() => setStickerOpen(false)} onSend={(url) => sendMedia({ kind: "image", body: "Sticker", mediaUrl: url, sticker: true })} /> : null}
+      {lookOpen ? <ChatLookDialog chat={chat} onClose={() => setLookOpen(false)} /> : null}
+      {muteOpen ? <MuteDialog chat={chat} onClose={() => setMuteOpen(false)} /> : null}
+      {inviteOpen ? <InviteDialog chat={chat} onClose={() => setInviteOpen(false)} /> : null}
       {reportFor ? <ReportDialog nick={reportFor.nick} messageId={reportFor.messageId} onClose={() => setReportFor(null)} /> : null}
       {payOpen ? <PaymentComposer to={chat.title} onSend={sendPayment} onClose={() => setPayOpen(false)} /> : null}
       {reactFor ? (
@@ -752,9 +906,17 @@ function Bubble({
   onVote,
   starred,
   pinned,
+  onClosePoll,
+  onSwipeReply,
+  onJump,
+  flash,
 }: {
   starred?: boolean;
   pinned?: boolean;
+  onClosePoll?: () => void;
+  onSwipeReply?: () => void;
+  onJump?: (id: string) => void;
+  flash?: boolean;
   message: Message;
   mine: boolean;
   quoted?: Message;
@@ -767,11 +929,60 @@ function Bubble({
   highlight: string;
   current: boolean;
   onToggleReaction: (emoji: string) => void;
-  onVote: (option: number) => void;
+  onVote: (option: number, picks?: number[]) => void;
 }) {
   const edited = folded.edits.has(message.id);
+  const sticker = message.kind === "image" && !!message.sticker && !!message.mediaUrl;
+  // Reto 3 · deslizar a la derecha para responder (dedo o lápiz, no ratón).
+  const [dx, setDx] = useState(0);
+  const drag = useRef<{ x: number; y: number; id: number; locked: boolean | null; moved: boolean } | null>(null);
+  const swiped = useRef(false);
+  const SWIPE = 56;
   return (
-    <div className={cn("flex transition-opacity duration-150", mine ? "justify-end" : "justify-start")}>
+    <div
+      className={cn("relative flex transition-opacity duration-150", mine ? "justify-end" : "justify-start")}
+      style={{ touchAction: "pan-y" }}
+      onPointerDown={(e) => {
+        if (!onSwipeReply || e.pointerType === "mouse") return;
+        drag.current = { x: e.clientX, y: e.clientY, id: e.pointerId, locked: null, moved: false };
+      }}
+      onPointerMove={(e) => {
+        const d = drag.current;
+        if (!d || d.id !== e.pointerId) return;
+        const mx = e.clientX - d.x;
+        const my = e.clientY - d.y;
+        if (d.locked === null && (Math.abs(mx) > 8 || Math.abs(my) > 8)) d.locked = Math.abs(mx) > Math.abs(my) && mx > 0;
+        if (!d.locked) return;
+        d.moved = true;
+        setDx(Math.max(0, Math.min(90, mx)));
+      }}
+      onPointerUp={() => {
+        const d = drag.current;
+        drag.current = null;
+        if (d?.moved) {
+          swiped.current = true;
+          window.setTimeout(() => (swiped.current = false), 50);
+          if (dx >= SWIPE) onSwipeReply?.();
+        }
+        setDx(0);
+      }}
+      onPointerCancel={() => {
+        drag.current = null;
+        setDx(0);
+      }}
+      onClickCapture={(e) => {
+        // Un deslizamiento no debe contar como toque.
+        if (swiped.current) e.stopPropagation();
+      }}
+    >
+      {dx > 0 ? (
+        <span
+          className={cn("absolute left-1 top-1/2 inline-flex size-8 -translate-y-1/2 items-center justify-center rounded-full bg-panel-2 text-amber transition-opacity", dx >= SWIPE ? "opacity-100" : "opacity-50")}
+          aria-hidden="true"
+        >
+          <CornerUpLeft className="size-4" />
+        </span>
+      ) : null}
       <div
         role="button"
         tabIndex={0}
@@ -779,20 +990,49 @@ function Bubble({
         onKeyDown={(event) => {
           if (event.key === "Enter") onSelect();
         }}
+        style={dx ? { transform: `translateX(${dx}px)` } : undefined}
         className={cn(
-          "max-w-xs rounded-2xl px-3 py-2 text-left sm:max-w-sm",
-          mine ? "rounded-br-md bg-moss text-bone" : "rounded-bl-md bg-panel-2 text-bone",
+          "max-w-xs text-left sm:max-w-sm",
+          !dx && "transition-transform duration-150",
+          sticker ? "rounded-2xl p-1" : cn("pw-bubble rounded-2xl px-3 py-2", mine ? "pw-mine rounded-br-md bg-moss text-bone" : "rounded-bl-md bg-panel-2 text-bone"),
           selected && "ring-2 ring-amber",
           current && !selected && "ring-2 ring-bone",
+          flash && "pw-flash",
         )}
       >
         {message.senderName && !mine ? <span className="mb-1 block text-xs font-semibold text-amber">{message.senderName}</span> : null}
-        {quoted ? (
-          <span className="mb-2 block rounded-lg border-l-2 border-amber bg-ink/40 px-2 py-1 text-xs text-bone-dim">
-            {previewText(quoted)}
+        {message.fwd ? (
+          <span className="mb-1 flex items-center gap-1 text-xs italic text-bone-dim">
+            <Forward className="size-3" aria-hidden="true" />
+            Reenviado
           </span>
         ) : null}
-        {message.kind === "image" && message.mediaUrl ? (
+        {quoted ? (
+          <span
+            role="button"
+            tabIndex={0}
+            title="Ir al mensaje"
+            onClick={(event) => {
+              if (!onJump) return;
+              event.stopPropagation();
+              onJump(quoted.id);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && onJump) {
+                event.stopPropagation();
+                onJump(quoted.id);
+              }
+            }}
+            className="mb-2 block cursor-pointer rounded-lg border-l-2 border-amber bg-ink/40 px-2 py-1 text-xs text-bone-dim hover:bg-ink/60"
+          >
+            <span className="block font-semibold text-amber">{quoted.author === "me" ? "Tú" : quoted.senderName || chatTitle}</span>
+            <span className="line-clamp-2">{previewText(quoted)}</span>
+          </span>
+        ) : null}
+        {sticker ? (
+          <img src={message.mediaUrl} alt="Sticker" loading="lazy" className="size-36 object-contain drop-shadow-lg sm:size-40" />
+        ) : null}
+        {message.kind === "image" && message.mediaUrl && !sticker ? (
           <div className="group relative mb-1">
             <img
               src={message.mediaUrl}
@@ -864,11 +1104,11 @@ function Bubble({
             {previewText(message)}
           </span>
         ) : null}
-        {message.kind === "poll" ? <PollCard poll={message} tally={pollTally(folded, message)} onVote={onVote} /> : null}
+        {message.kind === "poll" ? <PollCard poll={message} tally={pollTally(folded, message)} onVote={onVote} onClosePoll={onClosePoll} /> : null}
         {message.kind === "payment" ? <PaymentCard message={message} chatTitle={chatTitle} myNick={myNick} /> : null}
-        {message.kind === "text" ? <FormattedText text={message.body} highlight={highlight} /> : null}
+        {message.kind === "text" ? <FormattedText text={message.body} highlight={highlight} me={myNick} /> : null}
         <ReactionChips reactions={folded.reactions.get(message.id) ?? []} onToggle={onToggleReaction} />
-        <span className="mt-1 flex items-center justify-end gap-1 text-xs text-bone-dim tabular-nums">
+        <span className={cn("mt-1 flex items-center justify-end gap-1 text-xs text-bone-dim tabular-nums", sticker && "w-fit ml-auto rounded-full bg-ink/70 px-2 py-0.5")}>
           {pinned ? <Pin className="size-3 text-amber" aria-label="Fijado" /> : null}
           {starred ? <Star className="size-3 fill-amber text-amber" aria-label="Destacado" /> : null}
           {edited ? <span className="italic">editado</span> : null}
@@ -887,42 +1127,87 @@ function VoiceNote({ message }: { message: Message }) {
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
   const [duration, setDuration] = useState(message.durationMs ?? 0);
-  const bars = useRef<number[]>([]);
-  if (!bars.current.length) {
+  const [speed, setSpeed] = useState(savedSpeed);
+  const [peaks, setPeaks] = useState<number[]>(() => (message.peaks && message.peaks.length >= 8 ? message.peaks : []));
+  const fallback = useRef<number[]>([]);
+  if (!fallback.current.length) {
     let seed = 0;
     for (const char of message.id) seed += char.charCodeAt(0);
-    bars.current = Array.from({ length: 18 }, (_, index) => 30 + Math.round(Math.abs(Math.sin(seed + index)) * 70));
+    fallback.current = Array.from({ length: 32 }, (_, index) => 30 + Math.round(Math.abs(Math.sin(seed + index)) * 70));
   }
+  const bars = peaks.length ? resample(peaks, 32) : fallback.current;
 
-  function toggle(event: MouseEvent) {
-    event.stopPropagation();
-    if (!message.mediaUrl) return;
-    unlockAudio();
+  function ensure(): HTMLAudioElement | null {
+    if (!message.mediaUrl) return null;
     if (!audio.current) {
       const node = new Audio(message.mediaUrl);
+      node.preload = "metadata";
+      node.playbackRate = speed;
       node.onloadedmetadata = () => {
-        if (node.duration && !Number.isNaN(node.duration)) {
-          setDuration(Math.round(node.duration * 1000));
-        }
+        if (node.duration && Number.isFinite(node.duration)) setDuration(Math.round(node.duration * 1000));
       };
       node.onended = () => {
         setPlaying(false);
         setProgress(0);
       };
       node.ontimeupdate = () => {
-        if (node.duration) setProgress(node.currentTime / node.duration);
+        if (node.duration && Number.isFinite(node.duration)) setProgress(node.currentTime / node.duration);
       };
       audio.current = node;
+      // Onda real la primera vez que se usa (si el mensaje no la trajo).
+      if (!peaks.length) {
+        void peaksFor(message.mediaUrl, 40)
+          .then((p) => {
+            if (p.length) setPeaks(p);
+          })
+          .catch(() => {});
+      }
     }
+    return audio.current;
+  }
+
+  useEffect(() => () => audio.current?.pause(), []);
+
+  function toggle(event: MouseEvent) {
+    event.stopPropagation();
+    const node = ensure();
+    if (!node) return;
+    unlockAudio();
     if (playing) {
-      audio.current.pause();
+      node.pause();
       setPlaying(false);
       return;
     }
-    void audio.current.play();
+    node.playbackRate = speed;
+    void node.play().catch(() => setPlaying(false));
     setPlaying(true);
   }
 
+  function seek(event: MouseEvent<HTMLSpanElement>) {
+    event.stopPropagation();
+    const node = ensure();
+    if (!node) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+    const apply = () => {
+      if (node.duration && Number.isFinite(node.duration)) {
+        node.currentTime = ratio * node.duration;
+        setProgress(ratio);
+      }
+    };
+    if (node.readyState >= 1) apply();
+    else node.addEventListener("loadedmetadata", apply, { once: true });
+  }
+
+  function cycleSpeed(event: MouseEvent) {
+    event.stopPropagation();
+    const n = nextSpeed(speed);
+    setSpeed(n);
+    saveSpeed(n);
+    if (audio.current) audio.current.playbackRate = n;
+  }
+
+  const shown = playing || progress > 0 ? (duration * progress) / 1 : duration;
   return (
     <span className="flex items-center gap-2">
       <span
@@ -937,16 +1222,26 @@ function VoiceNote({ message }: { message: Message }) {
       >
         {playing ? <Pause className="size-4" /> : <Play className="size-4" />}
       </span>
-      <span className="flex h-8 items-end gap-0.5">
-        {bars.current.map((height, index) => (
-          <span
-            key={index}
-            className={cn("w-0.5 rounded-full", index / bars.current.length < progress ? "bg-amber" : "bg-bone-dim")}
-            style={{ height: `${height}%` }}
-          />
-        ))}
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span className="flex h-8 cursor-pointer items-center gap-[2px]" role="slider" aria-label="Posición de la nota" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress * 100)} tabIndex={-1} onClick={seek}>
+          {bars.map((height, index) => (
+            <span
+              key={index}
+              className={cn("w-[3px] shrink-0 rounded-full transition-colors", index / bars.length < progress ? "bg-amber" : "bg-bone-dim/60")}
+              style={{ height: `${Math.max(12, height)}%` }}
+            />
+          ))}
+        </span>
+        <span className="text-[11px] tabular-nums text-bone-dim">{formatDuration(Math.round(shown))}</span>
       </span>
-      <span className="text-xs tabular-nums text-bone-dim">{formatDuration(duration)}</span>
+      <button
+        type="button"
+        onClick={cycleSpeed}
+        aria-label={"Velocidad " + speed + "x"}
+        className={cn("inline-flex h-7 min-w-10 shrink-0 items-center justify-center rounded-full px-2 text-xs font-bold tabular-nums", speed === 1 ? "bg-ink text-bone-dim" : "bg-amber text-ink")}
+      >
+        {speed}x
+      </button>
       {message.mediaUrl ? (
         <a
           href={message.mediaUrl}
@@ -960,4 +1255,10 @@ function VoiceNote({ message }: { message: Message }) {
       ) : null}
     </span>
   );
+}
+
+/** Lleva una lista de picos a n barras. */
+function resample(list: number[], n: number) {
+  if (list.length === n) return list;
+  return Array.from({ length: n }, (_, i) => list[Math.min(list.length - 1, Math.floor((i * list.length) / n))]);
 }

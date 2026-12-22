@@ -28,9 +28,9 @@ export function formatDuration(ms: number) {
 export function previewText(message: Message) {
   if (message.kind === "poll") return "📊 " + message.body;
   if (message.kind === "payment") return "💸 " + Math.floor(message.amount || 0).toLocaleString("es") + " PPC";
-  if (message.kind === "image") return "Imagen";
+  if (message.kind === "image") return message.sticker ? "🌟 Sticker" : "Imagen";
   if (message.kind === "video") return "Video";
-  if (message.kind === "voice") return "Nota de voz";
+  if (message.kind === "voice") return "🎙️ Nota de voz";
   if (message.kind === "file") return message.mediaName || "Archivo";
   if (message.kind === "call") {
     if (message.callResult === "missed") return "Llamada perdida";

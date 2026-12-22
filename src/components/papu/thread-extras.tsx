@@ -2,12 +2,36 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { BadgeCheck, BarChart3, ChevronDown, ChevronUp, Coins, Plus, Search, Trash2, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { PapuApi } from "@/lib/papu/api";
-import { cleanPoll, formatPPC, formatText, POLL_MAX_OPTIONS, QUICK_REACTIONS, type ReactionSummary } from "@/lib/papu/extras";
+import { cleanPoll, formatPPC, formatText, POLL_MAX_OPTIONS, type PollTally, type ReactionSummary } from "@/lib/papu/extras";
+import { MENTION_RE } from "@/lib/papu/plus3";
+import { useStyle } from "@/lib/papu/style";
 import type { Message } from "@/lib/papu/types";
 
 // ─────────────────────────── Texto con formato ───────────────────────────
 
-export function FormattedText({ text, highlight }: { text: string; highlight?: string }) {
+/** Reto 3: las menciones @nick se pintan; la mía resalta más. */
+function WithMentions({ text, query, me }: { text: string; query?: string; me?: string | null }) {
+  const parts: ReactNode[] = [];
+  let last = 0;
+  for (const m of text.matchAll(MENTION_RE)) {
+    const start = (m.index ?? 0) + m[1].length;
+    if (start > last) parts.push(<Highlight key={"t" + last} text={text.slice(last, start)} query={query} />);
+    const nick = m[2];
+    const mine = !!me && nick.toLowerCase() === me.toLowerCase();
+    const isAll = nick.toLowerCase() === "todos";
+    parts.push(
+      <span key={"m" + start} className={cn("font-semibold text-amber", (mine || isAll) && "rounded bg-amber/20 px-0.5")}>
+        @{nick}
+      </span>,
+    );
+    last = start + nick.length + 1;
+  }
+  if (!parts.length) return <Highlight text={text} query={query} />;
+  if (last < text.length) parts.push(<Highlight key={"t" + last} text={text.slice(last)} query={query} />);
+  return <>{parts}</>;
+}
+
+export function FormattedText({ text, highlight, me }: { text: string; highlight?: string; me?: string | null }) {
   const tokens = formatText(text);
   return (
     <span className="block text-sm text-pretty whitespace-pre-wrap break-words">
@@ -40,7 +64,11 @@ export function FormattedText({ text, highlight }: { text: string; highlight?: s
               </a>
             );
           default:
-            return <span key={i}>{inner}</span>;
+            return (
+              <span key={i}>
+                <WithMentions text={tok.v} query={highlight} me={me} />
+              </span>
+            );
         }
       })}
     </span>
@@ -99,9 +127,10 @@ export function ReactionChips({ reactions, onToggle }: { reactions: ReactionSumm
 }
 
 export function QuickReactions({ current, onPick, onMore }: { current: string; onPick: (emoji: string) => void; onMore: () => void }) {
+  const quick = useStyle((s) => s.prefs.quick);
   return (
     <div className="flex items-center gap-1" role="group" aria-label="Reaccionar">
-      {QUICK_REACTIONS.map((emoji) => (
+      {quick.map((emoji) => (
         <button
           key={emoji}
           type="button"
@@ -207,44 +236,72 @@ const FALLBACK_EMOJIS = "😀 😂 🤣 😊 😍 😘 😎 🤔 😅 😭 😡 
 
 // ─────────────────────────── Encuestas ───────────────────────────
 
+function closeLabel(at: number) {
+  const d = new Date(at);
+  const today = new Date().toDateString() === d.toDateString();
+  const hm = d.toLocaleTimeString("es-CO", { hour: "numeric", minute: "2-digit" });
+  return today ? "hoy, " + hm : d.toLocaleDateString("es-CO", { day: "numeric", month: "short" }) + ", " + hm;
+}
+
 export function PollCard({
   poll,
   tally,
   onVote,
+  onClosePoll,
 }: {
   poll: Message;
-  tally: { counts: number[]; total: number; mine: number };
-  onVote: (option: number) => void;
+  tally: PollTally;
+  onVote: (option: number, picks?: number[]) => void;
+  onClosePoll?: () => void;
 }) {
   const options = poll.options ?? [];
+  const multi = !!poll.multi;
+  const closed = tally.closed;
+  const max = Math.max(1, ...tally.counts);
+  function press(i: number) {
+    if (closed) return;
+    if (!multi) {
+      onVote(tally.mine === i ? -1 : i);
+      return;
+    }
+    const set = new Set<number>(tally.minePicks);
+    if (set.has(i)) set.delete(i);
+    else set.add(i);
+    const picks = [...set].sort((a, b) => a - b);
+    onVote(picks.length ? picks[0] : -1, picks);
+  }
   return (
     <div className="mb-1 min-w-56" onClick={(event) => event.stopPropagation()}>
-      <p className="mb-2 flex items-start gap-2 text-sm font-semibold">
+      <p className="mb-1 flex items-start gap-2 text-sm font-semibold">
         <BarChart3 className="mt-0.5 size-4 shrink-0 text-amber" aria-hidden="true" />
         <span className="text-pretty break-words">{poll.body}</span>
       </p>
-      <div className="flex flex-col gap-1.5" role="radiogroup" aria-label="Opciones de la encuesta">
+      <p className="mb-2 text-xs text-bone-dim">{closed ? "Encuesta cerrada" : multi ? "Puedes elegir varias" : "Elige una"}</p>
+      <div className="flex flex-col gap-1.5" role={multi ? "group" : "radiogroup"} aria-label="Opciones de la encuesta">
         {options.map((opt, i) => {
           const count = tally.counts[i] ?? 0;
-          const pct = tally.total ? Math.round((count / tally.total) * 100) : 0;
-          const mine = tally.mine === i;
+          const pct = tally.voters ? Math.round((count / tally.voters) * 100) : 0;
+          const mine = tally.minePicks.includes(i);
+          const winner = closed && count > 0 && count === max;
           return (
             <button
               key={i}
               type="button"
-              role="radio"
+              role={multi ? "checkbox" : "radio"}
               aria-checked={mine}
-              onClick={() => onVote(mine ? -1 : i)}
+              disabled={closed}
+              onClick={() => press(i)}
               className={cn(
-                "relative overflow-hidden rounded-xl border px-3 py-2 text-left text-sm transition active:scale-[0.98]",
-                mine ? "border-amber" : "border-line",
+                "relative overflow-hidden rounded-xl border px-3 py-2 text-left text-sm transition active:scale-[0.98] disabled:cursor-default disabled:active:scale-100",
+                mine ? "border-amber" : winner ? "border-bone-dim" : "border-line",
               )}
             >
               <span className="absolute inset-y-0 left-0 bg-amber/20 transition-[width] duration-300" style={{ width: `${pct}%` }} aria-hidden="true" />
               <span className="relative flex items-center justify-between gap-3">
                 <span className="flex min-w-0 items-center gap-2">
-                  <span className={cn("size-3.5 shrink-0 rounded-full border", mine ? "border-amber bg-amber" : "border-bone-dim")} />
+                  <span className={cn("size-3.5 shrink-0 border", multi ? "rounded" : "rounded-full", mine ? "border-amber bg-amber" : "border-bone-dim")} />
                   <span className="break-words">{opt}</span>
+                  {winner ? <span aria-label="Ganadora">🏆</span> : null}
                 </span>
                 <span className="shrink-0 text-xs tabular-nums text-bone-dim">{count}</span>
               </span>
@@ -253,17 +310,42 @@ export function PollCard({
         })}
       </div>
       <p className="mt-2 text-xs text-bone-dim">
-        {tally.total === 1 ? "1 voto" : `${tally.total} votos`}
-        {tally.mine >= 0 ? " · toca tu opción otra vez para quitar el voto" : ""}
+        {tally.voters === 1 ? "1 persona votó" : `${tally.voters} personas votaron`}
+        {!closed && tally.closesAt ? " · cierra " + closeLabel(tally.closesAt) : ""}
+        {closed && tally.closesAt ? " · cerró " + closeLabel(tally.closesAt) : ""}
+        {!closed && tally.mine >= 0 && !multi ? " · toca tu opción otra vez para quitar el voto" : ""}
       </p>
+      {!closed && onClosePoll && poll.author === "me" ? (
+        <button type="button" className="mt-2 text-xs font-semibold text-amber" onClick={onClosePoll}>
+          Cerrar encuesta ya
+        </button>
+      ) : null}
     </div>
   );
 }
 
-export function PollComposer({ onCreate, onClose }: { onCreate: (question: string, options: string[]) => void; onClose: () => void }) {
+const CLOSE_CHOICES = [
+  { id: "none", label: "Sin cierre", ms: 0 },
+  { id: "1h", label: "En 1 hora", ms: 3600_000 },
+  { id: "24h", label: "En 24 horas", ms: 86400_000 },
+  { id: "3d", label: "En 3 días", ms: 3 * 86400_000 },
+  { id: "1w", label: "En 1 semana", ms: 7 * 86400_000 },
+  { id: "custom", label: "Elegir fecha", ms: -1 },
+] as const;
+
+export function PollComposer({
+  onCreate,
+  onClose,
+}: {
+  onCreate: (question: string, options: string[], extra?: { multi?: boolean; closesAt?: number }) => void;
+  onClose: () => void;
+}) {
   const [question, setQuestion] = useState("");
   const [options, setOptions] = useState(["", ""]);
   const [error, setError] = useState("");
+  const [multi, setMulti] = useState(false);
+  const [closeId, setCloseId] = useState<(typeof CLOSE_CHOICES)[number]["id"]>("none");
+  const [customAt, setCustomAt] = useState("");
 
   function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -272,7 +354,18 @@ export function PollComposer({ onCreate, onClose }: { onCreate: (question: strin
       setError("Escribe la pregunta y al menos 2 opciones distintas.");
       return;
     }
-    onCreate(clean.question, clean.options);
+    let closesAt: number | undefined;
+    const choice = CLOSE_CHOICES.find((c) => c.id === closeId);
+    if (choice && choice.ms > 0) closesAt = Date.now() + choice.ms;
+    if (choice && choice.ms < 0) {
+      const t = new Date(customAt).getTime();
+      if (!Number.isFinite(t) || t < Date.now() + 5 * 60_000 || t > Date.now() + 30 * 86400_000) {
+        setError("Elige un cierre entre 5 minutos y 30 días desde ahora.");
+        return;
+      }
+      closesAt = t;
+    }
+    onCreate(clean.question, clean.options, { multi, closesAt });
     onClose();
   }
 
@@ -309,6 +402,33 @@ export function PollComposer({ onCreate, onClose }: { onCreate: (question: strin
           <button type="button" className="self-start text-sm font-semibold text-amber" onClick={() => setOptions((list) => list.concat(""))}>
             + Añadir opción
           </button>
+        ) : null}
+        <label className="flex items-center justify-between gap-3 rounded-xl border border-line px-3 py-2 text-sm">
+          <span>Permitir varias respuestas</span>
+          <input type="checkbox" checked={multi} onChange={(e) => setMulti(e.target.checked)} className="size-4 accent-amber" />
+        </label>
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="text-bone-dim">Cierre de la encuesta</span>
+          <select
+            value={closeId}
+            onChange={(e) => setCloseId(e.target.value as (typeof CLOSE_CHOICES)[number]["id"])}
+            className="h-10 rounded-xl border border-line bg-ink px-3 text-sm outline-none focus:border-amber"
+          >
+            {CLOSE_CHOICES.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        {closeId === "custom" ? (
+          <input
+            type="datetime-local"
+            value={customAt}
+            onChange={(e) => setCustomAt(e.target.value)}
+            aria-label="Fecha y hora de cierre"
+            className="h-10 rounded-xl border border-line bg-ink px-3 text-sm outline-none focus:border-amber"
+          />
         ) : null}
         {error ? <p className="text-sm text-clay-bright">{error}</p> : null}
         <button type="submit" className="h-11 rounded-full bg-amber font-semibold text-ink active:scale-[0.98]">
