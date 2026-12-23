@@ -13,6 +13,7 @@ import { Plus2, canUpload, isGroupChatId, resolveMediaUrl, type ApiStatus } from
 import { Eye, ImagePlus, Trash2 } from "lucide-react";
 import { Camera } from "lucide-react";
 import { AvatarEditor, PersonalizeButton } from "@/components/papu/plus3";
+import { Plus4Settings, StatusReplyBar } from "@/components/papu/plus4";
 
 function useSession() {
   const sessionUserId = usePapu((s) => s.sessionUserId);
@@ -253,9 +254,11 @@ function StoryView({
   const story = stories[index];
   const [viewers, setViewers] = useState<Array<{ nick: string; viewed_at: string }> | null>(null);
   const [paused, setPaused] = useState(false);
+  const [replyMsg, setReplyMsg] = useState("");
   useEffect(() => {
     setViewers(null);
     setPaused(false);
+    setReplyMsg("");
     if (story?.serverId && !story.mine && PapuApi.getToken()) void Plus2.viewStatus(story.serverId);
   }, [story?.serverId, story?.mine]);
   useEffect(() => {
@@ -316,6 +319,17 @@ function StoryView({
           <span className="font-display text-4xl leading-tight text-balance">{story.text}</span>
         )}
       </button>
+      {!story.mine && story.serverId && PapuApi.getToken() ? (
+        <div className="pt-3" onFocus={() => setPaused(true)} onPointerDown={() => setPaused(true)}>
+          {replyMsg ? <p className="mb-2 text-center text-sm">{replyMsg}</p> : null}
+          <StatusReplyBar
+            owner={story.name}
+            text={story.text}
+            thumb={story.mediaUrl && story.mediaUrl.includes("/papuwhats/media/") ? story.mediaUrl.slice(story.mediaUrl.indexOf("/papuwhats/media/")) : undefined}
+            onSent={setReplyMsg}
+          />
+        </div>
+      ) : null}
       {story.mine && story.serverId && PapuApi.getToken() ? (
         <div className="flex items-center justify-center gap-3 pt-3">
           <button
@@ -740,6 +754,7 @@ export function Settings() {
         </div>
 
         <Plus2Settings />
+        <Plus4Settings />
 
         <InstallSection />
 

@@ -312,6 +312,7 @@ export function JoinDialog({ code: initial, onClose }: { code?: string; onClose:
                 if (!peek?.already_member) {
                   const r = await Plus3.joinInvite(code);
                   if (!r.ok && r.status !== 409) return setError(r.error);
+                  if (r.ok && (r.data as any)?.pending) return setError("Pediste entrar a " + g.name + ". Un admin tiene que aceptarte; te llegará un aviso.");
                 }
                 refreshGroupsNow();
                 await syncFromApi();
@@ -320,7 +321,7 @@ export function JoinDialog({ code: initial, onClose }: { code?: string; onClose:
               })
             }
           >
-            {peek?.already_member ? "Abrir chat" : g.kind === "channel" ? "Unirme al canal" : "Unirme al grupo"}
+            {peek?.already_member ? "Abrir chat" : (peek as any)?.request_pending ? "Ya lo pediste, esperando a un admin" : (peek as any)?.needs_approval ? "Pedir entrar" : g.kind === "channel" ? "Unirme al canal" : "Unirme al grupo"}
           </button>
         </div>
       ) : null}

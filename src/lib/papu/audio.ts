@@ -120,9 +120,27 @@ export function playSend() {
   msgTone(getCtx().currentTime, true);
 }
 
-export function playReceive() {
+// Reto 4: tono propio por chat y "no molestar" (los decide plus4).
+let receiveResolver: ((chatId?: string) => MsgToneId | null) | null = null;
+export function setReceiveToneResolver(fn: ((chatId?: string) => MsgToneId | null) | null) {
+  receiveResolver = fn;
+}
+
+export function playReceive(chatId?: string) {
   unlockAudio();
   if (toneCfg.volume <= 0) return;
+  const override = receiveResolver ? receiveResolver(chatId) : null;
+  if (override === "ninguno") return;
+  if (override && override !== toneCfg.msg) {
+    const prev = toneCfg.msg;
+    toneCfg.msg = override;
+    try {
+      msgTone(getCtx().currentTime, false);
+    } finally {
+      toneCfg.msg = prev;
+    }
+    return;
+  }
   msgTone(getCtx().currentTime, false);
 }
 

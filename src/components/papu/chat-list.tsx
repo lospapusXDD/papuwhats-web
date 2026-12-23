@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Archive, ArrowLeft, BellOff, Check, CheckCheck, Link2, Loader2, Megaphone, MessageSquare, Pin, Search, UserCheck, UserPlus, UserX, Users, X } from "lucide-react";
+import { Archive, ArrowLeft, BellOff, Check, CheckCheck, Link2, Loader2, Lock, Megaphone, MessageSquare, Pin, Search, UserCheck, UserPlus, UserX, Users, X } from "lucide-react";
 import { JoinDialog } from "@/components/papu/plus3";
 import { DEFAULT_CHAT_PREFS, isMutedNow, prefKey, useChatPrefs } from "@/lib/papu/plus3";
 import { useStyle } from "@/lib/papu/style";
@@ -11,11 +11,15 @@ import { PapuApi } from "@/lib/papu/api";
 import type { Chat } from "@/lib/papu/types";
 import { Avatar } from "@/components/papu/avatar";
 import { foldMessages } from "@/lib/papu/extras";
+import { FolderChips, GlobalSearchResults } from "@/components/papu/plus4";
+import { useApp4 } from "@/lib/papu/plus4";
 
 const chips = [
   { id: "all", label: "Todos" },
   { id: "unread", label: "No leídos" },
   { id: "groups", label: "Grupos" },
+  { id: "people", label: "Personas" },
+  { id: "pinned", label: "Fijados" },
 ] as const;
 
 export function ChatList() {
@@ -25,7 +29,8 @@ export function ChatList() {
   const openChat = usePapu((s) => s.openChat);
   const account = usePapu((s) => s.accounts.find((item) => item.id === sessionUserId));
   const [query, setQuery] = useState("");
-  const [chip, setChip] = useState<(typeof chips)[number]["id"]>("all");
+  const [chip, setChip] = useState<string>("all");
+  const app4 = useApp4((s) => s.state);
   const [modalOpen, setModalOpen] = useState(false);
   const [groupOpen, setGroupOpen] = useState(false);
   const [joinOpen, setJoinOpen] = useState(false);
@@ -42,17 +47,24 @@ export function ChatList() {
     return list
       .filter((chat) => (q ? true : showArchived ? isArchived(chat.id) : !isArchived(chat.id)))
       .filter((chat) => {
-        if (chip === "unread" && unreadCount(chat) === 0) return false;
+        const isPinned = app4.pinned.includes(chat.id) || chat.pinned;
+        if (chip === "unread" && unreadCount(chat) === 0 && !app4.unread.includes(chat.id)) return false;
         if (chip === "groups" && chat.kind !== "group") return false;
+        if (chip === "people" && chat.kind !== "dm") return false;
+        if (chip === "pinned" && !isPinned) return false;
+        const folder = app4.folders.find((f) => f.id === chip);
+        if (folder && !folder.chats.includes(chat.id)) return false;
         if (!q) return true;
-        const blob = `${chat.title} ${chat.messages.map((m) => m.body).join(" ")}`.toLowerCase();
+        const blob = app4.locks[chat.id] ? chat.title.toLowerCase() : `${chat.title} ${chat.messages.map((m) => m.body).join(" ")}`.toLowerCase();
         return blob.includes(q);
       })
       .sort((a, b) => {
-        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+        const pa = app4.pinned.includes(a.id) || a.pinned;
+        const pb = app4.pinned.includes(b.id) || b.pinned;
+        if (pa !== pb) return pa ? -1 : 1;
         return (lastMessage(b)?.createdAt ?? 0) - (lastMessage(a)?.createdAt ?? 0);
       });
-  }, [chip, data?.chats, query, showArchived, chatPrefs]);
+  }, [chip, data?.chats, query, showArchived, chatPrefs, app4]);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-panel">
@@ -105,23 +117,33 @@ export function ChatList() {
             aria-label="Buscar conversaciones"
           />
         </label>
-        <div className="mt-3 flex gap-2">
+        <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
           {chips.map((item) => (
             <button
               key={item.id}
               type="button"
               onClick={() => setChip(item.id)}
               className={cn(
-                "h-9 rounded-full px-4 text-sm font-semibold transition duration-150 active:scale-[0.96]",
+                "h-9 shrink-0 rounded-full px-4 text-sm font-semibold transition duration-150 active:scale-[0.96]",
                 chip === item.id ? "bg-amber text-ink" : "bg-ink text-bone-dim",
               )}
             >
               {item.label}
             </button>
           ))}
+          {PapuApi.getToken() ? <FolderChips value={chip} onChange={setChip} /> : null}
         </div>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
+        {query.trim().length >= 2 ? (
+          <GlobalSearchResults
+            query={query}
+            onOpen={(chatId, messageId) => {
+              openChat(chatId);
+              window.setTimeout(() => document.getElementById("msg-" + messageId)?.scrollIntoView({ block: "center", behavior: "smooth" }), 800);
+            }}
+          />
+        ) : null}
         {showArchived ? (
           <button type="button" className="flex w-full items-center gap-3 border-b border-line px-4 py-3 text-left text-sm font-semibold text-amber hover:bg-panel-2" onClick={() => setShowArchived(false)}>
             <ArrowLeft className="size-4" />
@@ -153,7 +175,18 @@ export function ChatList() {
           </div>
         ) : (
           chats.map((chat) => (
-            <ChatRow key={chat.id} chat={chat} active={chat.id === activeChatId} onOpen={() => openChat(chat.id)} compact={density === "compact"} preview={showPreview} />
+            <ChatRow
+              key={chat.id}
+              chat={chat}
+              active={chat.id === activeChatId}
+              onOpen={() => openChat(chat.id)}
+              compact={density === "compact"}
+              preview={showPreview && !app4.locks[chat.id]}
+              locked={!!app4.locks[chat.id]}
+              markedUnread={app4.unread.includes(chat.id)}
+              pinned={app4.pinned.includes(chat.id) || chat.pinned}
+              self={chat.id === sessionUserId}
+            />
           ))
         )}
       </div>
@@ -165,7 +198,27 @@ export function ChatList() {
   );
 }
 
-function ChatRow({ chat, active, onOpen, compact, preview = true }: { chat: Chat; active: boolean; onOpen: () => void; compact?: boolean; preview?: boolean }) {
+function ChatRow({
+  chat,
+  active,
+  onOpen,
+  compact,
+  preview = true,
+  locked,
+  markedUnread,
+  pinned,
+  self,
+}: {
+  chat: Chat;
+  active: boolean;
+  onOpen: () => void;
+  compact?: boolean;
+  preview?: boolean;
+  locked?: boolean;
+  markedUnread?: boolean;
+  pinned?: boolean;
+  self?: boolean;
+}) {
   // Último mensaje visible, con su texto editado si lo cambiaron.
   const last = useMemo(() => {
     const visible = foldMessages(chat.messages).visible;
@@ -187,7 +240,8 @@ function ChatRow({ chat, active, onOpen, compact, preview = true }: { chat: Chat
         <span className="flex items-baseline justify-between gap-3">
           <span className={cn("flex min-w-0 items-center gap-1.5 truncate font-semibold", unread ? "text-bone" : "text-bone")}>
             {chat.channel ? <Megaphone className="size-3.5 shrink-0 text-amber" aria-label="Canal" /> : null}
-            <span className="truncate">{chat.title}</span>
+            {locked ? <Lock className="size-3.5 shrink-0 text-amber" aria-label="Con PIN" /> : null}
+            <span className="truncate">{self ? "Tú (notas)" : chat.title}</span>
           </span>
           <span className={cn("shrink-0 text-xs tabular-nums", unread ? "text-amber" : "text-mute")}>
             {last ? listTime(last.createdAt) : ""}
@@ -204,11 +258,12 @@ function ChatRow({ chat, active, onOpen, compact, preview = true }: { chat: Chat
             )
           ) : null}
           <span className={cn("truncate text-sm", unread ? "text-bone-dim" : "text-mute")}>
-            {!preview ? (unread ? (unread === 1 ? "1 mensaje nuevo" : unread + " mensajes nuevos") : "") : last ? previewText(last) : "Sin mensajes"}
+            {locked ? "🔒 Chat con PIN" : !preview ? (unread ? (unread === 1 ? "1 mensaje nuevo" : unread + " mensajes nuevos") : "") : last ? previewText(last) : "Sin mensajes"}
           </span>
           <span className="ml-auto flex shrink-0 items-center gap-1">
             {chat.muted || isMutedNow(chat.id) ? <BellOff className="size-3.5 text-mute" aria-label="Silenciado" /> : null}
-            {chat.pinned ? <Pin className="size-3.5 text-mute" aria-label="Fijado" /> : null}
+            {pinned ? <Pin className="size-3.5 text-mute" aria-label="Fijado" /> : null}
+            {markedUnread && unread === 0 ? <span className="inline-flex size-5 rounded-full bg-amber" aria-label="Marcado como no leído" /> : null}
             {unread > 0 ? (
               <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-amber px-1 text-xs font-semibold text-ink tabular-nums">
                 {unread}

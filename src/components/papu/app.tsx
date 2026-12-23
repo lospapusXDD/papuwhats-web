@@ -4,6 +4,7 @@ import { Messenger } from "@/components/papu/messenger";
 import { usePapu } from "@/lib/papu/store";
 import { startLive } from "@/lib/papu/plus2-live";
 import { startPlus3 } from "@/lib/papu/plus3-live";
+import { startPlus4 } from "@/lib/papu/plus4-live";
 
 export function PapuRoot() {
   const sessionUserId = usePapu((s) => s.sessionUserId);
@@ -15,6 +16,7 @@ export function PapuRoot() {
     void usePapu.persist.rehydrate();
     startLive();
     startPlus3();
+    startPlus4();
     return unsub;
   }, []);
 

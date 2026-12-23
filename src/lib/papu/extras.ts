@@ -194,8 +194,14 @@ export function cleanPoll(question: string, options: string[]) {
  * El texto lo escribe otra persona, así que nada se usa sin revisar.
  */
 export function sanitizeExtraFields(parsed: Record<string, unknown>) {
-  const out: Pick<Message, "targetId" | "emoji" | "options" | "option" | "amount" | "fwd" | "sticker" | "multi" | "closesAt" | "picks" | "peaks"> = {};
+  const out: Pick<Message, "targetId" | "emoji" | "options" | "option" | "amount" | "fwd" | "sticker" | "multi" | "closesAt" | "picks" | "peaks" | "p4" | "fx" | "once" | "auto"> = {};
   if (parsed.fwd === true) out.fwd = true;
+  if (parsed.once === true) out.once = true;
+  if (parsed.auto === true) out.auto = true;
+  const p4 = sanitizeP4(parsed.p4);
+  if (p4) out.p4 = p4;
+  const fx = sanitizeFx(parsed.fx);
+  if (fx) out.fx = fx;
   if (parsed.sticker === true) out.sticker = true;
   if (parsed.multi === true) out.multi = true;
   if (typeof parsed.closesAt === "number" && Number.isFinite(parsed.closesAt) && parsed.closesAt > 0) out.closesAt = Math.floor(parsed.closesAt);
@@ -353,3 +359,91 @@ export function formatText(text: string): TextToken[] {
   }
   return out;
 }
+
+// ═══════════════ Reto 4 · campo p4 y efectos ═══════════════
+
+export type P4 =
+  | { t: "album"; urls: string[] }
+  | { t: "loc"; lat: number; lng: number; label?: string }
+  | { t: "contact"; nick: string }
+  | { t: "event"; at: number; place?: string }
+  | { t: "quiz"; correct: number }
+  | { t: "ttt"; vs?: string }
+  | { t: "rps"; vs?: string }
+  | { t: "dice"; v: number }
+  | { t: "coin"; v: 0 | 1 }
+  | { t: "ppcreq"; amount: number; note?: string }
+  | { t: "draw" }
+  | { t: "round" }
+  | { t: "st"; text?: string; thumb?: string }
+  | { t: "pq"; g: string; q: string }
+  | { t: "mv"; cell?: number }
+  | { t: "paid" };
+
+export const FX = ["confetti", "hearts", "fire", "stars"] as const;
+export type FxId = (typeof FX)[number];
+export const FX_LABEL: Record<FxId, string> = { confetti: "🎉 Confeti", hearts: "❤️ Corazones", fire: "🔥 Fuego", stars: "✨ Estrellas" };
+
+const P4_NICK = /^[A-Za-z0-9_.\-áéíóúÁÉÍÓÚñÑüÜ]{1,40}$/;
+const MEDIA_PATH = /^(\/papuwhats\/media\/[A-Za-z0-9_-]{1,80}|https:\/\/[^\s"'<>]{1,400})$/;
+const num = (v: unknown, min: number, max: number) => (typeof v === "number" && Number.isFinite(v) && v >= min && v <= max ? v : null);
+const str = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : undefined);
+
+/** Limpia el campo p4 de un mensaje que llegó del servidor (lo escribe cualquiera). */
+export function sanitizeP4(raw: unknown): P4 | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Record<string, unknown>;
+  switch (r.t) {
+    case "album": {
+      const urls = Array.isArray(r.urls) ? r.urls.filter((u): u is string => typeof u === "string" && MEDIA_PATH.test(u)).slice(0, 10) : [];
+      return urls.length >= 2 ? { t: "album", urls } : undefined;
+    }
+    case "loc": {
+      const lat = num(r.lat, -90, 90);
+      const lng = num(r.lng, -180, 180);
+      return lat === null || lng === null ? undefined : { t: "loc", lat, lng, label: str(r.label, 80) };
+    }
+    case "contact":
+      return typeof r.nick === "string" && P4_NICK.test(r.nick) ? { t: "contact", nick: r.nick } : undefined;
+    case "event": {
+      const at = num(r.at, 1, 9e15);
+      return at === null ? undefined : { t: "event", at: Math.floor(at), place: str(r.place, 80) };
+    }
+    case "quiz": {
+      const c = num(r.correct, 0, 11);
+      return c === null ? undefined : { t: "quiz", correct: Math.floor(c) };
+    }
+    case "ttt":
+    case "rps":
+      return { t: r.t, vs: typeof r.vs === "string" && P4_NICK.test(r.vs) ? r.vs : undefined };
+    case "dice": {
+      const v = num(r.v, 1, 6);
+      return v === null ? undefined : { t: "dice", v: Math.floor(v) };
+    }
+    case "coin":
+      return r.v === 0 || r.v === 1 ? { t: "coin", v: r.v } : undefined;
+    case "ppcreq": {
+      const amount = num(r.amount, 1, 1e12);
+      return amount === null ? undefined : { t: "ppcreq", amount: Math.floor(amount), note: str(r.note, 80) };
+    }
+    case "draw":
+    case "round":
+    case "paid":
+      return { t: r.t };
+    case "st":
+      return { t: "st", text: str(r.text, 120), thumb: typeof r.thumb === "string" && MEDIA_PATH.test(r.thumb) ? r.thumb : undefined };
+    case "pq":
+      return { t: "pq", g: str(r.g, 60) || "un grupo", q: str(r.q, 160) || "" };
+    case "mv": {
+      const cell = num(r.cell, 0, 8);
+      return { t: "mv", cell: cell === null ? undefined : Math.floor(cell) };
+    }
+    default:
+      return undefined;
+  }
+}
+
+export function sanitizeFx(v: unknown): FxId | undefined {
+  return typeof v === "string" && (FX as readonly string[]).includes(v) ? (v as FxId) : undefined;
+}
+

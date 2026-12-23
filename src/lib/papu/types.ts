@@ -43,6 +43,14 @@ export type Message = {
   picks?: number[];
   /** Reto 3: picos de la onda de una nota de voz (0-100). */
   peaks?: number[];
+  /** Reto 4: datos extra (álbum, ubicación, contacto, evento, juego…). */
+  p4?: import("@/lib/papu/extras").P4;
+  /** Reto 4: efecto al enviar. */
+  fx?: import("@/lib/papu/extras").FxId;
+  /** Reto 4: foto o video de ver una vez. */
+  once?: boolean;
+  /** Reto 4: respuesta automática de ausente (la manda el servidor). */
+  auto?: boolean;
 };
 
 export type Chat = {

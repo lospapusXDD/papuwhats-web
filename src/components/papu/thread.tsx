@@ -38,13 +38,31 @@ import {
   BellOff,
   Archive,
   Megaphone,
+  Info,
+  Bell,
+  Lock,
+  Gamepad2,
+  Images,
+  Brush,
+  MapPin,
+  UserRound,
+  CalendarDays,
+  HandCoins,
+  Eye,
+  Sparkles,
+  Settings2,
+  FileDown,
+  CircleDot,
+  MailWarning,
+  MessageCircleReply,
+  ListChecks,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { unlockAudio } from "@/lib/papu/audio";
 import { clock, dayLabel, formatDuration, presenceLabel, previewText } from "@/lib/papu/format";
 import { blobToDataUrl, fileToDataUrl, fileToImageUrl, formatBytes } from "@/lib/papu/media";
 import { usePapu } from "@/lib/papu/store";
-import type { Message } from "@/lib/papu/types";
+import type { Chat, Message } from "@/lib/papu/types";
 import { Avatar } from "@/components/papu/avatar";
 import { canEdit, foldMessages, myReaction, pollTally, searchMessages, type FoldedChat } from "@/lib/papu/extras";
 import { PapuApi } from "@/lib/papu/api";
@@ -69,6 +87,43 @@ import {
 import { ensureAvatars } from "@/lib/papu/plus3-live";
 import { groupIdOf } from "@/lib/papu/plus2";
 import { forwardPayload } from "@/lib/papu/store";
+import {
+  ContactSheet,
+  DrawPad,
+  EVENT_OPTIONS,
+  EventCard,
+  EventComposer,
+  FxPicker,
+  GallerySheet,
+  GamesSheet,
+  GroupSettingsSheet,
+  GroupSummarySheet,
+  LinkPreview,
+  LocationSheet,
+  LockGate,
+  LockSheet,
+  OnceBubble,
+  P4Content,
+  PhotoEditor,
+  PpcRequestComposer,
+  QuizCard,
+  QuizComposer,
+  ReceiptsSheet,
+  ReminderSheet,
+  RoundVideo,
+  SaverGate,
+  ToneSheet,
+  VideoNoteRecorder,
+  controlMarks,
+  downloadChat,
+  gameMessage,
+  playFx,
+  togglePin4,
+  useIncomingFx,
+  type GroupSettings,
+} from "@/components/papu/plus4";
+import { Plus4, getDraft, jumboCount, mapsLink, onceRef, sanitizeGroupSettings, setDraft, slowWait, useApp4, type FxId } from "@/lib/papu/plus4";
+import { formatPPC } from "@/lib/papu/extras";
 import {
   ChatSearchBar,
   EditBar,
@@ -154,9 +209,31 @@ export function Thread() {
   const chatPrefs = useChatPrefs((s) => (activeChatId ? s.prefs[prefKey(activeChatId)] : undefined)) ?? DEFAULT_CHAT_PREFS;
   const setChatPrefs = useChatPrefs((s) => s.set);
   const surface = useMemo(() => chatSurfaceStyle(chatPrefs), [chatPrefs]);
+  // Reto 4
+  const sendStructured = usePapu((s) => s.sendStructured);
+  const openChat = usePapu((s) => s.openChat);
+  const albumRef = useRef<HTMLInputElement>(null);
+  const onceRefInput = useRef<HTMLInputElement>(null);
+  const editRef = useRef<HTMLInputElement>(null);
+  const [fx, setFx] = useState<FxId | null>(null);
+  const [fxOpen, setFxOpen] = useState(false);
+  const [editFile, setEditFile] = useState<File | null>(null);
+  const [sheet4, setSheet4] = useState<null | "draw" | "vnote" | "loc" | "contact" | "event" | "quiz" | "games" | "ppcreq" | "groupSettings" | "summary" | "gallery" | "lock" | "tone">(null);
+  const [receiptsFor, setReceiptsFor] = useState<Message | null>(null);
+  const [reminderFor, setReminderFor] = useState<Message | null>(null);
+  const [groupSettings, setGroupSettings] = useState<GroupSettings>(() => sanitizeGroupSettings({}));
+  const [onceOpened, setOnceOpened] = useState<Record<string, string[]>>({});
+  const [, setTick] = useState(0);
+  const app4 = useApp4((s) => s.state);
+  const unlocked = useApp4((s) => (activeChatId ? !!s.unlocked[activeChatId] : false));
+  const privateQuote = useApp4((s) => (s.privateQuote && s.privateQuote.chatId === activeChatId ? s.privateQuote : null));
+  const updateApp4 = useApp4((s) => s.update);
+  const marks = useMemo(() => controlMarks(chat?.messages ?? [], sessionUserId, activeChatId || ""), [chat?.messages, sessionUserId, activeChatId]);
+  useIncomingFx(chat?.messages ?? []);
 
   useEffect(() => {
     setMembers([]);
+    setGroupSettings(sanitizeGroupSettings({}));
     if (!activeChatId || isDemo || !isGroupChatId(activeChatId)) return;
     const gid = groupIdOf(activeChatId);
     if (!gid) return;
@@ -165,6 +242,7 @@ export function Thread() {
       if (!alive || !r.ok) return;
       const list = (r.data.members || []).map((m) => ({ nick: m.nick, role: m.role }));
       setMembers(list);
+      setGroupSettings(sanitizeGroupSettings((r.data as any).group ?? r.data));
       ensureAvatars(list.map((m) => m.nick));
     });
     return () => {
@@ -193,7 +271,12 @@ export function Thread() {
   }
 
   useEffect(() => {
-    setText("");
+    setText(activeChatId ? getDraft(activeChatId) : "");
+    setFx(null);
+    setFxOpen(false);
+    if (activeChatId && useApp4.getState().state.unread.includes(activeChatId)) {
+      void useApp4.getState().update((s) => ({ ...s, unread: s.unread.filter((c) => c !== activeChatId) }));
+    }
     setSelected(null);
     setMenu(false);
     setAttach(false);
@@ -203,6 +286,31 @@ export function Thread() {
     setEmojiOpen(false);
     setReactFor(null);
   }, [activeChatId]);
+
+  const hasOnce = !!chat?.messages.some((m) => m.once && m.author === "me");
+  useEffect(() => {
+    if (!activeChatId || isDemo || !hasOnce) return;
+    let alive = true;
+    const load = () =>
+      void Plus4.onceStatus(activeChatId).then((r) => {
+        if (!alive || !r.ok) return;
+        const map: Record<string, string[]> = {};
+        for (const row of r.data) map[String(row.ref)] = Array.isArray(row.opened_by) ? row.opened_by : [];
+        setOnceOpened(map);
+      });
+    load();
+    const t = window.setInterval(load, 30000);
+    return () => {
+      alive = false;
+      window.clearInterval(t);
+    };
+  }, [activeChatId, isDemo, hasOnce]);
+
+  useEffect(() => {
+    if (!groupSettings.slow_seconds) return;
+    const t = window.setInterval(() => setTick((n) => n + 1), 1000);
+    return () => window.clearInterval(t);
+  }, [groupSettings.slow_seconds]);
 
   useEffect(() => {
     const node = scroller.current;
@@ -236,9 +344,71 @@ export function Thread() {
     );
   }
 
+  if (app4.locks[chat.id] && !unlocked) return <LockGate chat={chat} onBack={closeChat} />;
+
   const reply = folded.visible.find((message) => message.id === replyId);
   const amAdmin = chat.myRole === "admin";
-  const channelLocked = !!chat.channel && !amAdmin && !isDemo;
+  const adminsOnly = isGroup && groupSettings.send_policy === "admins" && !amAdmin && !isDemo;
+  const channelLocked = (!!chat.channel || adminsOnly) && !amAdmin && !isDemo;
+  const lastMine = isGroup && groupSettings.slow_seconds && !amAdmin ? Math.max(0, ...chat.messages.filter((m) => m.author === "me" && !["reaction", "vote", "edit"].includes(m.kind)).map((m) => m.createdAt)) : 0;
+  const slowLeft = slowWait(groupSettings.slow_seconds, lastMine || null);
+  const pinned4 = app4.pinned.includes(chat.id) || chat.pinned;
+
+  /** Envía el texto del cuadro (con respuesta privada o efecto si los hay). */
+  function sendNow(value: string) {
+    const clean = value.trim();
+    if (!clean || !chat) return;
+    if (slowLeft > 0) {
+      setNotice("Modo lento: espera " + slowLeft + " s para escribir otra vez.");
+      return;
+    }
+    if (privateQuote) {
+      void sendStructured({ kind: "text", body: clean, p4: { t: "pq", g: privateQuote.g, q: privateQuote.q } });
+      useApp4.setState({ privateQuote: null });
+    } else if (fx) {
+      void sendStructured({ kind: "text", body: clean, fx });
+      playFx(fx);
+      setFx(null);
+      setFxOpen(false);
+    } else {
+      sendText(clean);
+    }
+    setDraft(chat.id, "");
+  }
+
+  async function uploadAndSend(blob: Blob, name: string, build: (url: string) => Parameters<typeof sendMedia>[0], needServer = false) {
+    setNotice("");
+    const up = await uploadToServer(blob, name);
+    if (up && "error" in up) return setNotice(up.error);
+    if (!up) {
+      if (needServer) return setNotice("Esto necesita el servidor de PapuWhats. Inicia sesión con tu cuenta.");
+      const url = await blobToDataUrl(blob);
+      return sendMedia(build(url));
+    }
+    sendMedia(build(up.url));
+  }
+
+  async function sendAlbum(files: File[]) {
+    const imgs = files.filter((f) => f.type.startsWith("image/")).slice(0, 10);
+    if (imgs.length < 2) {
+      if (imgs[0]) void handleFile(imgs[0]);
+      return;
+    }
+    setNotice("Subiendo " + imgs.length + " fotos…");
+    const urls: string[] = [];
+    for (const f of imgs) {
+      const up = await uploadToServer(f, f.name);
+      if (up && "error" in up) return setNotice(up.error);
+      urls.push(up ? up.url : await fileToImageUrl(f));
+    }
+    setNotice("");
+    sendMedia({ kind: "image", body: "📷 Álbum de " + urls.length + " fotos", mediaUrl: urls[0], p4: { t: "album", urls } });
+  }
+
+  function sendGame(game: "ttt" | "rps" | "dice" | "coin") {
+    const m = gameMessage(game, sessionUserId || "Yo", !isGroup && chat ? chat.id : undefined);
+    void sendStructured(m);
+  }
   const mention = isGroup && !channelLocked ? mentionAt(text, caret) : null;
   const mentionOptions = mention
     ? [...(amAdmin && "todos".startsWith(mention.query.toLowerCase()) ? ["todos"] : []), ...mentionSuggestions(members.map((m) => m.nick), mention.query, sessionUserId || "")].slice(0, 6)
@@ -474,10 +644,40 @@ export function Thread() {
             <MoreVertical className="size-5" />
           </button>
           {menu ? (
-            <div className="absolute right-0 z-20 w-56 rounded-2xl border border-line bg-panel-2 p-1 shadow-lg">
+            <div className="absolute right-0 z-20 max-h-[75vh] w-60 overflow-y-auto rounded-2xl border border-line bg-panel-2 p-1 shadow-lg">
               <MenuItem label="Datos del chat" onClick={() => { setInfo(true); setMenu(false); }} />
               <MenuItem label="Buscar en el chat" icon={<Search className="size-4 text-amber" />} onClick={() => { setSearchOpen(true); setMenu(false); }} />
-              <MenuItem label={chat.pinned ? "Quitar fijado" : "Fijar chat"} onClick={() => { togglePin(chat.id); setMenu(false); }} />
+              <MenuItem
+                label={pinned4 ? "Quitar fijado" : "Fijar chat"}
+                icon={<Pin className="size-4 text-amber" />}
+                onClick={() => {
+                  setMenu(false);
+                  if (pinned4) {
+                    if (app4.pinned.includes(chat.id)) void togglePin4(chat.id);
+                    if (chat.pinned) togglePin(chat.id);
+                    return;
+                  }
+                  void togglePin4(chat.id).then((err) => {
+                    if (err) return setNotice(err);
+                    if (!chat.pinned) togglePin(chat.id);
+                  });
+                }}
+              />
+              <MenuItem label="Archivos, fotos y links" icon={<Images className="size-4 text-amber" />} onClick={() => { setSheet4("gallery"); setMenu(false); }} />
+              {isGroup ? <MenuItem label="Ajustes del grupo" icon={<Settings2 className="size-4 text-amber" />} onClick={() => { setSheet4("groupSettings"); setMenu(false); }} /> : null}
+              {isGroup ? <MenuItem label="Resumen del grupo" icon={<BarChart3 className="size-4 text-amber" />} onClick={() => { setSheet4("summary"); setMenu(false); }} /> : null}
+              <MenuItem label="Tono de este chat" icon={<Bell className="size-4 text-amber" />} onClick={() => { setSheet4("tone"); setMenu(false); }} />
+              <MenuItem label={app4.locks[chat.id] ? "Quitar PIN" : "Bloquear con PIN"} icon={<Lock className="size-4 text-amber" />} onClick={() => { setSheet4("lock"); setMenu(false); }} />
+              <MenuItem
+                label="Marcar como no leído"
+                icon={<MailWarning className="size-4 text-amber" />}
+                onClick={() => {
+                  setMenu(false);
+                  void updateApp4((st) => ({ ...st, unread: [...st.unread.filter((c) => c !== chat.id), chat.id] }));
+                  closeChat();
+                }}
+              />
+              <MenuItem label="Exportar chat (.txt)" icon={<FileDown className="size-4 text-amber" />} onClick={() => { setMenu(false); downloadChat(chat, folded.visible, sessionUserId); }} />
               {isDemo ? (
                 <MenuItem label={chat.muted ? "Activar sonido" : "Silenciar"} onClick={() => { toggleMute(chat.id); setMenu(false); }} />
               ) : (
@@ -569,6 +769,15 @@ export function Thread() {
                   onSwipeReply={channelLocked ? undefined : () => { setReply(message.id); textRef.current?.focus(); }}
                   onJump={jumpTo}
                   flash={flashId === message.id}
+                  chat={chat}
+                  marks={marks.get(message.id) ?? []}
+                  onceOpenedBy={onceOpened[onceRef(chat.id, message.id)]}
+                  onMove={(targetId, option, t) => void sendStructured({ kind: "vote", body: "", targetId, option, p4: { t } })}
+                  onPaid={async (amount, note) => {
+                    const r = await sendPayment(amount, note);
+                    return r.ok ? "" : r.error;
+                  }}
+                  onDoubleTap={() => toggleReaction(message.id, "❤️")}
                 />
                 )}
               </div>
@@ -596,6 +805,33 @@ export function Thread() {
             <button type="button" className="inline-flex h-10 items-center gap-2 rounded-full px-3 text-sm text-bone" onClick={() => { setReply(selected); setSelected(null); }}>
               <CornerUpLeft className="size-4" aria-hidden="true" />
               Responder
+            </button>
+          ) : null}
+          {isGroup && selectedMsg.author !== "me" && selectedMsg.senderName && selectedMsg.senderName !== sessionUserId ? (
+            <button
+              type="button"
+              className="inline-flex h-10 items-center gap-2 rounded-full px-3 text-sm text-bone"
+              onClick={() => {
+                const who = selectedMsg.senderName!;
+                useApp4.setState({ privateQuote: { chatId: who, g: chat.title, q: previewText(selectedMsg).slice(0, 160) } });
+                setSelected(null);
+                openChat(who);
+              }}
+            >
+              <MessageCircleReply className="size-4" aria-hidden="true" />
+              Responder en privado
+            </button>
+          ) : null}
+          {selectedMsg.kind !== "call" && selectedMsg.kind !== "system" ? (
+            <button type="button" className="inline-flex h-10 items-center gap-2 rounded-full px-3 text-sm text-bone" onClick={() => { setReminderFor(selectedMsg); setSelected(null); }}>
+              <Bell className="size-4" aria-hidden="true" />
+              Recordarme
+            </button>
+          ) : null}
+          {isGroup && !isDemo && selectedMsg.author === "me" && /^\d+$/.test(selectedMsg.id) ? (
+            <button type="button" className="inline-flex h-10 items-center gap-2 rounded-full px-3 text-sm text-bone" onClick={() => { setReceiptsFor(selectedMsg); setSelected(null); }}>
+              <Info className="size-4" aria-hidden="true" />
+              Quién lo leyó
             </button>
           ) : null}
           {!isDemo && forwardPayload(selectedMsg) ? (
@@ -707,12 +943,25 @@ export function Thread() {
         ) : null}
         {!isDemo ? <BlockedNotice chat={chat} /> : null}
         {notice ? <p className="mx-auto mb-2 max-w-3xl text-sm text-clay-bright">{notice}</p> : null}
+        {privateQuote ? (
+          <div className="mx-auto mb-2 flex max-w-3xl items-center gap-3 rounded-xl border-l-4 border-moss bg-ink px-3 py-2">
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-semibold text-amber">Respuesta privada · {privateQuote.g}</p>
+              <p className="truncate text-sm text-bone-dim">{privateQuote.q}</p>
+            </div>
+            <button type="button" aria-label="Cancelar respuesta privada" onClick={() => useApp4.setState({ privateQuote: null })}>
+              <X className="size-4 text-mute" />
+            </button>
+          </div>
+        ) : null}
+        {fxOpen ? <FxPicker value={fx} onPick={setFx} /> : null}
+        {slowLeft > 0 ? <p className="mx-auto mb-2 max-w-3xl text-center text-xs text-amber">🐢 Modo lento: puedes escribir en {slowLeft} s</p> : groupSettings.slow_seconds && !amAdmin && isGroup ? <p className="mx-auto mb-2 max-w-3xl text-center text-xs text-mute">🐢 Modo lento: 1 mensaje cada {groupSettings.slow_seconds < 60 ? groupSettings.slow_seconds + " s" : groupSettings.slow_seconds / 60 + " min"}</p> : null}
         <MentionSuggest options={mentionOptions} onPick={pickMention} />
         <div className="mx-auto flex max-w-3xl items-end gap-2">
           {channelLocked ? (
             <p className="flex h-12 flex-1 items-center justify-center gap-2 rounded-full bg-ink px-4 text-center text-sm text-bone-dim">
               <Megaphone className="size-4 shrink-0 text-amber" aria-hidden="true" />
-              Solo los admins escriben en este canal. Puedes reaccionar y votar.
+              {chat.channel ? "Solo los admins escriben en este canal." : "Solo los admins escriben en este grupo."} Puedes reaccionar y votar.
             </p>
           ) : recording ? (
             <div className="flex h-12 flex-1 items-center gap-3 rounded-full bg-ink px-4">
@@ -733,17 +982,31 @@ export function Thread() {
                   <Paperclip className="size-5" />
                 </button>
                 {attach ? (
-                  <div className="absolute bottom-14 left-0 z-20 w-48 rounded-2xl border border-line bg-panel-2 p-1 shadow-2xl">
+                  <div className="absolute bottom-14 left-0 z-20 max-h-[65vh] w-52 overflow-y-auto rounded-2xl border border-line bg-panel-2 p-1 shadow-2xl">
                     <MenuItem label="Foto o Imagen" icon={<ImageIcon className="size-4 text-amber" />} onClick={() => { setAttach(false); imageRef.current?.click(); }} />
                     <MenuItem label="Video" icon={<Video className="size-4 text-amber" />} onClick={() => { setAttach(false); videoRef.current?.click(); }} />
                     <MenuItem label="Audio / MP3" icon={<Music className="size-4 text-amber" />} onClick={() => { setAttach(false); audioRef.current?.click(); }} />
                     <MenuItem label="Archivo" icon={<FileText className="size-4 text-amber" />} onClick={() => { setAttach(false); fileRef.current?.click(); }} />
                     <MenuItem label="Cámara" icon={<Camera className="size-4 text-amber" />} onClick={() => { setAttach(false); cameraRef.current?.click(); }} />
                     <MenuItem label="Encuesta" icon={<BarChart3 className="size-4 text-amber" />} onClick={() => { setAttach(false); setPollOpen(true); }} />
+                    <MenuItem label="Álbum (varias fotos)" icon={<Images className="size-4 text-amber" />} onClick={() => { setAttach(false); albumRef.current?.click(); }} />
+                    <MenuItem label="Editar foto y enviar" icon={<Pencil className="size-4 text-amber" />} onClick={() => { setAttach(false); editRef.current?.click(); }} />
+                    {!isDemo ? <MenuItem label="Ver una vez" icon={<Eye className="size-4 text-amber" />} onClick={() => { setAttach(false); onceRefInput.current?.click(); }} /> : null}
+                    <MenuItem label="Video nota" icon={<CircleDot className="size-4 text-amber" />} onClick={() => { setAttach(false); setSheet4("vnote"); }} />
+                    <MenuItem label="Dibujo" icon={<Brush className="size-4 text-amber" />} onClick={() => { setAttach(false); setSheet4("draw"); }} />
+                    <MenuItem label="Ubicación" icon={<MapPin className="size-4 text-amber" />} onClick={() => { setAttach(false); setSheet4("loc"); }} />
+                    <MenuItem label="Contacto" icon={<UserRound className="size-4 text-amber" />} onClick={() => { setAttach(false); setSheet4("contact"); }} />
+                    <MenuItem label="Evento" icon={<CalendarDays className="size-4 text-amber" />} onClick={() => { setAttach(false); setSheet4("event"); }} />
+                    <MenuItem label="Quiz" icon={<ListChecks className="size-4 text-amber" />} onClick={() => { setAttach(false); setSheet4("quiz"); }} />
+                    <MenuItem label="Juegos" icon={<Gamepad2 className="size-4 text-amber" />} onClick={() => { setAttach(false); setSheet4("games"); }} />
+                    <MenuItem label={fxOpen ? "Quitar efecto" : "Efecto al enviar"} icon={<Sparkles className="size-4 text-amber" />} onClick={() => { setAttach(false); setFxOpen((v) => !v); if (fxOpen) setFx(null); }} />
                     {!isDemo ? <MenuItem label="Sticker" icon={<Sticker className="size-4 text-amber" />} onClick={() => { setAttach(false); setStickerOpen(true); }} /> : null}
                     {!isDemo ? <MenuItem label="Programar mensaje" icon={<CalendarClock className="size-4 text-amber" />} onClick={() => { setAttach(false); setSchedOpen(true); }} /> : null}
-                    {chat.kind === "dm" ? (
-                      <MenuItem label="Enviar PPC" icon={<Coins className="size-4 text-amber" />} onClick={() => { setAttach(false); setPayOpen(true); }} />
+                    {chat.kind === "dm" && chat.id !== sessionUserId ? (
+                      <>
+                        <MenuItem label="Enviar PPC" icon={<Coins className="size-4 text-amber" />} onClick={() => { setAttach(false); setPayOpen(true); }} />
+                        <MenuItem label="Pedir PPC" icon={<HandCoins className="size-4 text-amber" />} onClick={() => { setAttach(false); setSheet4("ppcreq"); }} />
+                      </>
                     ) : null}
                   </div>
                 ) : null}
@@ -768,6 +1031,7 @@ export function Thread() {
                 aria-label="Mensaje"
                 onChange={(event) => {
                   setText(event.target.value);
+                  setDraft(chat.id, event.target.value);
                   setCaret(event.target.selectionStart ?? event.target.value.length);
                   if (event.target.value.trim() && !isDemo) notifyTyping(chat.id);
                 }}
@@ -780,7 +1044,8 @@ export function Thread() {
                   }
                   if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                     event.preventDefault();
-                    sendText(text);
+                    if (slowLeft > 0) return setNotice("Modo lento: espera " + slowLeft + " s.");
+                    sendNow(text);
                     setText("");
                   }
                 }}
@@ -792,7 +1057,8 @@ export function Thread() {
                   className="inline-flex size-12 items-center justify-center rounded-full bg-amber text-ink transition duration-150 active:scale-[0.96]"
                   aria-label="Enviar"
                   onClick={() => {
-                    sendText(text);
+                    if (slowLeft > 0) return setNotice("Modo lento: espera " + slowLeft + " s.");
+                    sendNow(text);
                     setText("");
                   }}
                 >
@@ -810,6 +1076,21 @@ export function Thread() {
         <input ref={videoRef} type="file" accept="video/*" className="hidden" onChange={(event) => { void handleFile(event.target.files?.[0]); event.target.value = ""; }} />
         <input ref={audioRef} type="file" accept="audio/*,.mp3,.wav,.ogg,.m4a" className="hidden" onChange={(event) => { void handleFile(event.target.files?.[0]); event.target.value = ""; }} />
         <input ref={cameraRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(event) => { void handleFile(event.target.files?.[0]); event.target.value = ""; }} />
+        <input ref={albumRef} type="file" accept="image/*" multiple className="hidden" onChange={(event) => { void sendAlbum(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
+        <input ref={editRef} type="file" accept="image/*" className="hidden" onChange={(event) => { const f = event.target.files?.[0]; if (f) setEditFile(f); event.target.value = ""; }} />
+        <input
+          ref={onceRefInput}
+          type="file"
+          accept="image/*,video/*"
+          className="hidden"
+          onChange={(event) => {
+            const f = event.target.files?.[0];
+            event.target.value = "";
+            if (!f) return;
+            const kind = f.type.startsWith("video/") ? "video" : "image";
+            void uploadAndSend(f, f.name, (url) => ({ kind, body: kind === "video" ? "🎬 Video de ver una vez" : "📸 Foto de ver una vez", mediaUrl: url, once: true }), true);
+          }}
+        />
         <input
           ref={fileRef}
           type="file"
@@ -833,6 +1114,39 @@ export function Thread() {
           }}
         />
       ) : null}
+      {editFile ? (
+        <PhotoEditor
+          file={editFile}
+          onClose={() => setEditFile(null)}
+          onDone={(blob) => {
+            setEditFile(null);
+            void uploadAndSend(blob, "foto.jpg", (url) => ({ kind: "image", body: "Imagen", mediaUrl: url }));
+          }}
+        />
+      ) : null}
+      {sheet4 === "draw" ? <DrawPad onClose={() => setSheet4(null)} onDone={(blob) => { setSheet4(null); void uploadAndSend(blob, "dibujo.png", (url) => ({ kind: "image", body: "🎨 Dibujo", mediaUrl: url, p4: { t: "draw" } })); }} /> : null}
+      {sheet4 === "vnote" ? (
+        <VideoNoteRecorder
+          onClose={() => setSheet4(null)}
+          onDone={(blob, ms) => {
+            setSheet4(null);
+            void uploadAndSend(blob, "video-nota." + (blob.type.includes("mp4") ? "mp4" : "webm"), (url) => ({ kind: "video", body: "🎥 Video nota", mediaUrl: url, durationMs: ms, p4: { t: "round" } }));
+          }}
+        />
+      ) : null}
+      {sheet4 === "loc" ? <LocationSheet onClose={() => setSheet4(null)} onSend={(lat, lng, label) => void sendStructured({ kind: "text", body: "📍 " + (label || "Ubicación") + ": " + mapsLink(lat, lng), p4: { t: "loc", lat, lng, ...(label ? { label } : {}) } })} /> : null}
+      {sheet4 === "contact" ? <ContactSheet exclude={chat.id} onClose={() => setSheet4(null)} onSend={(nick) => void sendStructured({ kind: "text", body: "👤 Contacto: " + nick, p4: { t: "contact", nick } })} /> : null}
+      {sheet4 === "event" ? <EventComposer onClose={() => setSheet4(null)} onCreate={(title, at, place) => void sendStructured({ kind: "poll", body: "📅 " + title, options: EVENT_OPTIONS, p4: { t: "event", at, ...(place ? { place } : {}) } })} /> : null}
+      {sheet4 === "quiz" ? <QuizComposer onClose={() => setSheet4(null)} onCreate={(q, options, correct) => void sendStructured({ kind: "poll", body: q, options, p4: { t: "quiz", correct } })} /> : null}
+      {sheet4 === "games" ? <GamesSheet onClose={() => setSheet4(null)} onPick={sendGame} /> : null}
+      {sheet4 === "ppcreq" ? <PpcRequestComposer to={chat.title} onClose={() => setSheet4(null)} onSend={(amount, note) => void sendStructured({ kind: "text", body: "💸 Te pido " + formatPPC(amount) + (note ? ": " + note : ""), p4: { t: "ppcreq", amount, ...(note ? { note } : {}) } })} /> : null}
+      {sheet4 === "groupSettings" ? <GroupSettingsSheet chat={chat} settings={groupSettings} onSaved={setGroupSettings} onClose={() => setSheet4(null)} /> : null}
+      {sheet4 === "summary" ? <GroupSummarySheet chat={chat} messages={folded.visible} myNick={sessionUserId} onClose={() => setSheet4(null)} /> : null}
+      {sheet4 === "gallery" ? <GallerySheet chat={chat} messages={folded.visible} onZoom={setZoom} onJump={jumpTo} onClose={() => setSheet4(null)} /> : null}
+      {sheet4 === "lock" ? <LockSheet chat={chat} onClose={() => setSheet4(null)} onDone={setNotice} /> : null}
+      {sheet4 === "tone" ? <ToneSheet chat={chat} onClose={() => setSheet4(null)} /> : null}
+      {receiptsFor ? <ReceiptsSheet chat={chat} message={receiptsFor} onClose={() => setReceiptsFor(null)} /> : null}
+      {reminderFor ? <ReminderSheet chat={chat} message={reminderFor} onClose={() => setReminderFor(null)} onDone={setNotice} /> : null}
       {forwardFor ? <ForwardDialog message={forwardFor} onClose={() => setForwardFor(null)} onDone={(t) => setNotice(t)} /> : null}
       {stickerOpen ? <StickerSheet onClose={() => setStickerOpen(false)} onSend={(url) => sendMedia({ kind: "image", body: "Sticker", mediaUrl: url, sticker: true })} /> : null}
       {lookOpen ? <ChatLookDialog chat={chat} onClose={() => setLookOpen(false)} /> : null}
@@ -910,7 +1224,19 @@ function Bubble({
   onSwipeReply,
   onJump,
   flash,
+  chat,
+  marks,
+  onceOpenedBy,
+  onMove,
+  onPaid,
+  onDoubleTap,
 }: {
+  chat: Chat;
+  marks: { who: string; option: number; t: string; at: number }[];
+  onceOpenedBy?: string[];
+  onMove: (targetId: string, option: number, t: "mv" | "paid") => void;
+  onPaid: (amount: number, note: string) => Promise<string>;
+  onDoubleTap: () => void;
   starred?: boolean;
   pinned?: boolean;
   onClosePoll?: () => void;
@@ -938,6 +1264,14 @@ function Bubble({
   const drag = useRef<{ x: number; y: number; id: number; locked: boolean | null; moved: boolean } | null>(null);
   const swiped = useRef(false);
   const SWIPE = 56;
+  const lastTap = useRef(0);
+  const p4t = message.p4?.t;
+  const hideBody = p4t === "loc" || p4t === "contact" || p4t === "ttt" || p4t === "rps" || p4t === "dice" || p4t === "coin" || p4t === "ppcreq";
+  const jumbo = message.kind === "text" && !message.p4 ? jumboCount(message.body) : 0;
+  const album = message.kind === "image" && p4t === "album";
+  const round = message.kind === "video" && p4t === "round" && !!message.mediaUrl;
+  const once = !!message.once && (message.kind === "image" || message.kind === "video");
+  const bare = sticker || jumbo > 0 || round;
   return (
     <div
       className={cn("relative flex transition-opacity duration-150", mine ? "justify-end" : "justify-start")}
@@ -986,7 +1320,18 @@ function Bubble({
       <div
         role="button"
         tabIndex={0}
-        onClick={onSelect}
+        onClick={() => {
+          // Reto 4 · doble toque = ❤️ (el primer toque selecciona; el segundo lo deshace y reacciona).
+          const now = Date.now();
+          if (now - lastTap.current < 320 && message.kind !== "call") {
+            lastTap.current = 0;
+            onSelect();
+            onDoubleTap();
+            return;
+          }
+          lastTap.current = now;
+          onSelect();
+        }}
         onKeyDown={(event) => {
           if (event.key === "Enter") onSelect();
         }}
@@ -994,7 +1339,7 @@ function Bubble({
         className={cn(
           "max-w-xs text-left sm:max-w-sm",
           !dx && "transition-transform duration-150",
-          sticker ? "rounded-2xl p-1" : cn("pw-bubble rounded-2xl px-3 py-2", mine ? "pw-mine rounded-br-md bg-moss text-bone" : "rounded-bl-md bg-panel-2 text-bone"),
+          bare ? "rounded-2xl p-1" : cn("pw-bubble rounded-2xl px-3 py-2", mine ? "pw-mine rounded-br-md bg-moss text-bone" : "rounded-bl-md bg-panel-2 text-bone"),
           selected && "ring-2 ring-amber",
           current && !selected && "ring-2 ring-bone",
           flash && "pw-flash",
@@ -1029,10 +1374,17 @@ function Bubble({
             <span className="line-clamp-2">{previewText(quoted)}</span>
           </span>
         ) : null}
+        {message.auto ? <span className="mb-1 block text-xs italic text-bone-dim">🤖 Respuesta automática</span> : null}
         {sticker ? (
           <img src={message.mediaUrl} alt="Sticker" loading="lazy" className="size-36 object-contain drop-shadow-lg sm:size-40" />
         ) : null}
-        {message.kind === "image" && message.mediaUrl && !sticker ? (
+        {once ? <OnceBubble message={message} chatId={chat.id} mine={mine} openedBy={onceOpenedBy} /> : null}
+        {round ? <SaverGate kind="video"><RoundVideo src={message.mediaUrl!} /></SaverGate> : null}
+        {message.p4 && message.kind !== "poll" ? (
+          <P4Content message={message} chat={chat} myNick={myNick} marks={marks} onZoom={onZoom} onMove={onMove} onPaid={onPaid} />
+        ) : null}
+        {message.kind === "image" && message.mediaUrl && !sticker && !once && !album ? (
+          <SaverGate kind="image">
           <div className="group relative mb-1">
             <img
               src={message.mediaUrl}
@@ -1053,8 +1405,10 @@ function Bubble({
               <Download className="size-4" />
             </a>
           </div>
+          </SaverGate>
         ) : null}
-        {message.kind === "video" && message.mediaUrl ? (
+        {message.kind === "video" && message.mediaUrl && !once && !round ? (
+          <SaverGate kind="video">
           <div className="relative mb-1">
             <video
               src={message.mediaUrl}
@@ -1077,6 +1431,7 @@ function Bubble({
               </a>
             </div>
           </div>
+          </SaverGate>
         ) : null}
         {message.kind === "voice" ? <VoiceNote message={message} /> : null}
         {message.kind === "file" ? (
@@ -1104,11 +1459,24 @@ function Bubble({
             {previewText(message)}
           </span>
         ) : null}
-        {message.kind === "poll" ? <PollCard poll={message} tally={pollTally(folded, message)} onVote={onVote} onClosePoll={onClosePoll} /> : null}
+        {message.kind === "poll" && p4t === "event" ? (
+          <EventCard poll={message} folded={folded} onVote={(o) => onVote(o)} />
+        ) : message.kind === "poll" && p4t === "quiz" ? (
+          <QuizCard poll={message} folded={folded} onVote={(o) => onVote(o)} />
+        ) : message.kind === "poll" ? (
+          <PollCard poll={message} tally={pollTally(folded, message)} onVote={onVote} onClosePoll={onClosePoll} />
+        ) : null}
         {message.kind === "payment" ? <PaymentCard message={message} chatTitle={chatTitle} myNick={myNick} /> : null}
-        {message.kind === "text" ? <FormattedText text={message.body} highlight={highlight} me={myNick} /> : null}
+        {message.kind === "text" && jumbo ? (
+          <span className={cn("block leading-tight", jumbo === 1 ? "text-6xl" : jumbo === 2 ? "text-5xl" : "text-4xl")}>{message.body.trim()}</span>
+        ) : message.kind === "text" && !hideBody ? (
+          <>
+            <FormattedText text={message.body} highlight={highlight} me={myNick} />
+            <LinkPreview text={message.body} />
+          </>
+        ) : null}
         <ReactionChips reactions={folded.reactions.get(message.id) ?? []} onToggle={onToggleReaction} />
-        <span className={cn("mt-1 flex items-center justify-end gap-1 text-xs text-bone-dim tabular-nums", sticker && "w-fit ml-auto rounded-full bg-ink/70 px-2 py-0.5")}>
+        <span className={cn("mt-1 flex items-center justify-end gap-1 text-xs text-bone-dim tabular-nums", bare && "w-fit ml-auto rounded-full bg-ink/70 px-2 py-0.5")}>
           {pinned ? <Pin className="size-3 text-amber" aria-label="Fijado" /> : null}
           {starred ? <Star className="size-3 fill-amber text-amber" aria-label="Destacado" /> : null}
           {edited ? <span className="italic">editado</span> : null}
