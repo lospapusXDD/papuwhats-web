@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import { Bell, BellOff, Check, Copy, Download, Laptop, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Plus, ShieldCheck, Smartphone, Terminal, Video, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { formatDuration, listTime } from "@/lib/papu/format";
-import { STORIES } from "@/lib/papu/seed";
 import { usePapu, nickToTone } from "@/lib/papu/store";
 import { PapuApi } from "@/lib/papu/api";
 import { notifyUser, requestNotificationPermission } from "@/lib/papu/notify";
@@ -60,7 +59,8 @@ export function Updates() {
       const mine: Story | null = data?.myStatus
         ? { id: "mine", name: account?.name || "Tú", tone: "amber", text: data.myStatus.text, minutesAgo: Math.max(1, Math.round((Date.now() - data.myStatus.at) / 60000)) }
         : null;
-      return mine ? [mine, ...STORIES] : STORIES;
+      // Sin estados de ejemplo: solo se ven estados reales (o el tuyo)
+      return mine ? [mine] : [];
     }
 
     return apiStatuses.map((s) => {

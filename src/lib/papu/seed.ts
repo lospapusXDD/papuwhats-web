@@ -1,18 +1,11 @@
 import { makeVoiceSample } from "@/lib/papu/audio";
 import { paletteCard } from "@/lib/papu/media";
-import type { Account, CallRecord, Chat, Message, Story, UserData } from "@/lib/papu/types";
+import type { Account, CallRecord, Chat, Message, UserData } from "@/lib/papu/types";
 
 export const DEMO_ID = "usr_camilo";
 export const DEMO_EMAIL = "camilo@papuwhats.app";
 export const DEMO_PASSWORD = "papuwhats";
 export const DEMO_NAME = "Camilo Duarte";
-
-export const STORIES: Story[] = [
-  { id: "st_valeria", name: "Valeria Ruiz", tone: "amber", text: "Cerrando tipos en el taller. Nada de adornos sueltos.", minutesAgo: 18 },
-  { id: "st_mateo", name: "Mateo Herrera", tone: "bone", text: "Salgo en bici. Vuelvo al mediodía con el borrador.", minutesAgo: 46 },
-  { id: "st_camila", name: "Camila Soto", tone: "moss", text: "Mezcla nueva. El final ya no está apurado.", minutesAgo: 90 },
-  { id: "st_andres", name: "Andrés Peña", tone: "clay", text: "En reunión hasta las cuatro. Después miro la demo.", minutesAgo: 140 },
-];
 
 let voiceUrl: string | null = null;
 function voice() {
