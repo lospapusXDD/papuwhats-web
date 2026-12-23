@@ -13,6 +13,7 @@ import { Eye, ImagePlus, Trash2 } from "lucide-react";
 import { Camera } from "lucide-react";
 import { AvatarEditor, PersonalizeButton } from "@/components/papu/plus3";
 import { Plus4Settings, StatusReplyBar } from "@/components/papu/plus4";
+import { Plus5Settings } from "@/components/papu/plus5";
 
 function useSession() {
   const sessionUserId = usePapu((s) => s.sessionUserId);
@@ -755,6 +756,7 @@ export function Settings() {
 
         <Plus2Settings />
         <Plus4Settings />
+        <Plus5Settings />
 
         <InstallSection />
 

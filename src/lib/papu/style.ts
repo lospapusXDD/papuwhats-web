@@ -25,7 +25,8 @@ export const MODES = [
   { id: "dark", label: "Oscuro" },
   { id: "light", label: "Claro" },
   { id: "amoled", label: "Negro puro" },
-  { id: "auto", label: "Automático" },
+  { id: "auto", label: "Oscuro de noche" },
+  { id: "system", label: "Como el celular" },
 ] as const;
 
 export const BUBBLES = [
@@ -67,6 +68,11 @@ export type StylePrefs = {
   listDensity: "comfy" | "compact";
   listPreview: boolean;
   quick: string[];
+  /** Reto 5 · oscuro de noche: desde qué hora (0-23) y hasta qué hora. */
+  nightFrom: number;
+  nightTo: number;
+  /** De noche usar negro puro en vez del oscuro normal. */
+  nightAmoled: boolean;
 };
 
 export const DEFAULT_STYLE: StylePrefs = {
@@ -83,9 +89,13 @@ export const DEFAULT_STYLE: StylePrefs = {
   listDensity: "comfy",
   listPreview: true,
   quick: DEFAULT_QUICK,
+  nightFrom: 19,
+  nightTo: 7,
+  nightAmoled: false,
 };
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
+const hour = (v: unknown, d: number) => (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 23 ? v : d);
 const pick = <T extends { id: string }>(list: readonly T[], v: unknown, d: T["id"]): T["id"] =>
   typeof v === "string" && list.some((x) => x.id === v) ? (v as T["id"]) : d;
 
@@ -109,6 +119,9 @@ export function sanitizeStyle(raw: unknown): StylePrefs {
     listDensity: r.listDensity === "compact" ? "compact" : "comfy",
     listPreview: r.listPreview !== false,
     quick: quick.length === 6 ? quick : DEFAULT_QUICK,
+    nightFrom: hour(r.nightFrom, DEFAULT_STYLE.nightFrom),
+    nightTo: hour(r.nightTo, DEFAULT_STYLE.nightTo),
+    nightAmoled: r.nightAmoled === true,
   };
 }
 
@@ -140,20 +153,35 @@ export function contrast(a: string, b: string) {
   return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
 }
 
-/** ¿Toca modo claro ahora? (automático: de 7 a. m. a 7 p. m.) */
-export function isLightNow(mode: StylePrefs["mode"], now = new Date()) {
-  if (mode === "light") return true;
-  if (mode === "auto") {
-    const h = now.getHours();
-    return h >= 7 && h < 19;
-  }
+/** ¿Estamos en el horario de noche? (de nightFrom a nightTo, puede cruzar la medianoche) */
+export function isNightHour(h: number, from: number, to: number) {
+  if (from === to) return true;
+  return from < to ? h >= from && h < to : h >= from || h < to;
+}
+
+/** ¿El celular o PC pide modo oscuro? */
+function systemDark() {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches;
+}
+
+/** ¿Toca modo claro ahora? (oscuro de noche: claro fuera del horario elegido) */
+export function isLightNow(p: Pick<StylePrefs, "mode"> & Partial<Pick<StylePrefs, "nightFrom" | "nightTo">>, now = new Date()) {
+  if (p.mode === "light") return true;
+  if (p.mode === "auto") return !isNightHour(now.getHours(), p.nightFrom ?? 19, p.nightTo ?? 7);
+  if (p.mode === "system") return !systemDark();
   return false;
+}
+
+/** ¿Va negro puro ahora? */
+export function isAmoledNow(p: StylePrefs, now = new Date()) {
+  if (p.mode === "amoled") return true;
+  return p.nightAmoled && (p.mode === "auto" || p.mode === "system") && !isLightNow(p, now);
 }
 
 /** Variables CSS que corresponden a unas preferencias. */
 export function styleVars(p: StylePrefs, now = new Date()): Record<string, string> {
   const pal = PALETTES.find((x) => x.id === p.palette) ?? PALETTES[0];
-  const light = isLightNow(p.mode, now);
+  const light = isLightNow(p, now);
   let accent: string = p.accent || pal.accent;
   let bubble: string = p.bubbleColor || (p.accent ? mix(p.accent, "#000000", 0.62) : pal.bubble);
   const vars: Record<string, string> = {};
@@ -172,7 +200,7 @@ export function styleVars(p: StylePrefs, now = new Date()): Record<string, strin
     // En claro el acento necesita más contraste sobre blanco y las burbujas van claras.
     while (contrast(accent, "#ffffff") < 3 && luminance(accent) > 0.02) accent = mix(accent, "#000000", 0.12);
     bubble = p.bubbleColor && luminance(p.bubbleColor) > 0.35 ? p.bubbleColor : mix(accent, "#ffffff", 0.78);
-  } else if (p.mode === "amoled") {
+  } else if (isAmoledNow(p, now)) {
     Object.assign(vars, {
       "--color-ink": "#000000",
       "--color-panel": "#050505",
@@ -214,8 +242,8 @@ export function applyStyle(p: StylePrefs) {
   const scale = FONT_SCALES.find((f) => f.id === p.fontScale)?.scale ?? 1;
   root.style.fontSize = scale === 1 ? "" : scale * 100 + "%";
   root.dataset.pwBubble = p.bubble;
-  root.dataset.pwMode = isLightNow(p.mode) ? "light" : p.mode === "amoled" ? "amoled" : "dark";
-  root.style.colorScheme = isLightNow(p.mode) ? "light" : "dark";
+  root.dataset.pwMode = isLightNow(p) ? "light" : isAmoledNow(p) ? "amoled" : "dark";
+  root.style.colorScheme = isLightNow(p) ? "light" : "dark";
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute("content", vars["--color-panel"] || "#16140f");
   setToneConfig({ msg: p.msgTone, call: p.callTone, volume: p.volume / 100 });
@@ -316,6 +344,15 @@ export function startStyle() {
   started = true;
   applyStyle(useStyle.getState().prefs);
   window.setInterval(() => {
-    if (useStyle.getState().prefs.mode === "auto") applyStyle(useStyle.getState().prefs);
+    const m = useStyle.getState().prefs.mode;
+    if (m === "auto" || m === "system") applyStyle(useStyle.getState().prefs);
   }, 60_000);
+  if (typeof window.matchMedia === "function") {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => {
+      if (useStyle.getState().prefs.mode === "system") applyStyle(useStyle.getState().prefs);
+    };
+    if (typeof mq.addEventListener === "function") mq.addEventListener("change", onChange);
+    else if (typeof (mq as any).addListener === "function") (mq as any).addListener(onChange);
+  }
 }

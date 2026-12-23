@@ -10,6 +10,7 @@ import { isControl, isKnownKind, kindPreview, sanitizeExtraFields } from "@/lib/
 import type { Account, AppView, Chat, LiveCall, Message, PendingAuth, Tone, UserData } from "@/lib/papu/types";
 import { Plus2, groupChatId, groupIdOf, isGroupChatId, resolveMediaUrl, type ApiGroup } from "@/lib/papu/plus2";
 import { isMutedNow } from "@/lib/papu/plus3";
+import { skipByMentions, useApp5 } from "@/lib/papu/plus5";
 
 const lastSeenConvs = new Map<string, number>();
 const lastSeenIncomingReqs = new Set<string>();
@@ -139,7 +140,9 @@ type PapuState = {
   vote: (pollId: string, option: number, picks?: number[]) => void;
   closePoll: (pollId: string) => void;
   editMessage: (targetId: string, body: string) => void;
-  createPoll: (question: string, options: string[], extra?: { multi?: boolean; closesAt?: number }) => void;
+  createPoll: (question: string, options: string[], extra?: { multi?: boolean; closesAt?: number; anon?: boolean }) => void;
+  /** Reto 5: manda el mismo texto a varios contactos, cada uno en su chat. Devuelve a cuántos llegó. */
+  broadcastText: (body: string, nicks: string[], listName: string) => Promise<number>;
   /** Reto 3: reenvía un mensaje a otros chats. Devuelve cuántos se enviaron. */
   forwardTo: (message: Message, chatIds: string[]) => Promise<number>;
   sendPayment: (amount: number, note: string) => Promise<{ ok: true } | { ok: false; error: string }>;
@@ -821,7 +824,23 @@ export const usePapu = create<PapuState>()(
           options,
           ...(extra?.multi ? { multi: true } : {}),
           ...(extra?.closesAt ? { closesAt: extra.closesAt } : {}),
+          ...(extra?.anon ? { p4: { t: "anon" as const } } : {}),
         });
+      },
+
+      broadcastText: async (body, nicks, listName) => {
+        const me = get().sessionUserId;
+        const clean = body.trim().slice(0, 4000);
+        if (!me || !clean || !PapuApi.getToken()) return 0;
+        const payload = JSON.stringify({ kind: "text", body: clean, p4: { t: "bc", list: listName.slice(0, 40) } });
+        let sent = 0;
+        for (const nick of Array.from(new Set<string>(nicks)).slice(0, 50)) {
+          if (isLocalChat(nick) || isGroupChatId(nick) || nick.toLowerCase() === me.toLowerCase()) continue;
+          const r = await apiSend(nick, payload);
+          if (r) sent += 1;
+        }
+        if (sent) void get().syncFromApi();
+        return sent;
       },
 
       sendPayment: async (amount, note) => {
@@ -1166,7 +1185,8 @@ export const usePapu = create<PapuState>()(
             const lastAt = g.last_message_at ? new Date(g.last_message_at).getTime() : 0;
             const prevAt = lastSeenGroups.get(cid) || 0;
             const chatState = current(get)?.data.chats.find((c) => c.id === cid);
-            if (cid !== activeChat && (Number(g.unread_count) || 0) > 0 && lastAt > prevAt && prevAt > 0 && !chatState?.muted && !isMutedNow(cid)) {
+            const quiet = skipByMentions(useApp5.getState().state, cid, g.last_message, myNick);
+            if (cid !== activeChat && (Number(g.unread_count) || 0) > 0 && lastAt > prevAt && prevAt > 0 && !chatState?.muted && !isMutedNow(cid) && !quiet) {
               if (soundOn(get)) playReceive(cid);
               void notifyUser("👥 " + String(g.name || "Grupo"), { body: "Nuevo mensaje en el grupo", tag: "grp-" + g.id });
             }

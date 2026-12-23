@@ -56,6 +56,10 @@ import {
   MailWarning,
   MessageCircleReply,
   ListChecks,
+  AtSign,
+  BellRing,
+  Zap,
+  Radio,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { unlockAudio } from "@/lib/papu/audio";
@@ -115,6 +119,7 @@ import {
   ToneSheet,
   VideoNoteRecorder,
   controlMarks,
+  whoOf,
   downloadChat,
   gameMessage,
   playFx,
@@ -124,6 +129,23 @@ import {
 } from "@/components/papu/plus4";
 import { Plus4, getDraft, jumboCount, mapsLink, onceRef, sanitizeGroupSettings, setDraft, slowWait, useApp4, type FxId } from "@/lib/papu/plus4";
 import { formatPPC } from "@/lib/papu/extras";
+import {
+  BroadcastSheet,
+  BroadcastTag,
+  GroupReminderSheet,
+  ImportantCard,
+  ImportantComposer,
+  JumpDateSheet,
+  MentionsOnlyBadge,
+  PollVoters,
+  QuickRepliesSheet,
+  QuickReplyMenu,
+  ReadAloudButton,
+  ReminderCard,
+  useMentionsOnly,
+  useScheduleReminder,
+} from "@/components/papu/plus5";
+import { matchQuick, quickQuery, useApp5 } from "@/lib/papu/plus5";
 import {
   ChatSearchBar,
   EditBar,
@@ -229,6 +251,12 @@ export function Thread() {
   const privateQuote = useApp4((s) => (s.privateQuote && s.privateQuote.chatId === activeChatId ? s.privateQuote : null));
   const updateApp4 = useApp4((s) => s.update);
   const marks = useMemo(() => controlMarks(chat?.messages ?? [], sessionUserId, activeChatId || ""), [chat?.messages, sessionUserId, activeChatId]);
+  // Reto 5 (ideas con Grok)
+  const [sheet5, setSheet5] = useState<null | "quick" | "reminder" | "jump" | "important" | "broadcast">(null);
+  const [quickSeed, setQuickSeed] = useState("");
+  const quickList = useApp5((s) => s.state.quick);
+  const mentionsOnly = useMentionsOnly(activeChatId);
+  const scheduleReminder = useScheduleReminder(chat, sendStructured);
   useIncomingFx(chat?.messages ?? []);
 
   useEffect(() => {
@@ -414,6 +442,19 @@ export function Thread() {
     ? [...(amAdmin && "todos".startsWith(mention.query.toLowerCase()) ? ["todos"] : []), ...mentionSuggestions(members.map((m) => m.nick), mention.query, sessionUserId || "")].slice(0, 6)
     : [];
   const timedMute = muteLabel(chatPrefs.mutedUntil);
+  const quickQ = quickQuery(text);
+  const quickHits = quickQ !== null ? matchQuick(quickList, quickQ) : [];
+  function pickQuick(body: string) {
+    if (!chat) return;
+    setText(body);
+    setDraft(chat.id, body);
+    window.requestAnimationFrame(() => {
+      const node = textRef.current;
+      if (!node) return;
+      node.focus();
+      node.setSelectionRange(body.length, body.length);
+    });
+  }
 
   function jumpTo(id: string) {
     const node = document.getElementById("msg-" + id);
@@ -664,6 +705,18 @@ export function Thread() {
                 }}
               />
               <MenuItem label="Archivos, fotos y links" icon={<Images className="size-4 text-amber" />} onClick={() => { setSheet4("gallery"); setMenu(false); }} />
+              <MenuItem label="Ir a una fecha" icon={<CalendarDays className="size-4 text-amber" />} onClick={() => { setSheet5("jump"); setMenu(false); }} />
+              {isGroup && !isDemo ? (
+                <MenuItem
+                  label={mentionsOnly.on ? "Avisarme de todo" : "Solo avisar menciones"}
+                  icon={<AtSign className="size-4 text-amber" />}
+                  onClick={() => {
+                    setMenu(false);
+                    const was = mentionsOnly.on;
+                    void mentionsOnly.toggle().then((err) => setNotice(err || (was ? "Ahora te aviso de todos los mensajes del grupo." : "Listo: de este grupo solo te aviso cuando te mencionen o usen @todos.")));
+                  }}
+                />
+              ) : null}
               {isGroup ? <MenuItem label="Ajustes del grupo" icon={<Settings2 className="size-4 text-amber" />} onClick={() => { setSheet4("groupSettings"); setMenu(false); }} /> : null}
               {isGroup ? <MenuItem label="Resumen del grupo" icon={<BarChart3 className="size-4 text-amber" />} onClick={() => { setSheet4("summary"); setMenu(false); }} /> : null}
               <MenuItem label="Tono de este chat" icon={<Bell className="size-4 text-amber" />} onClick={() => { setSheet4("tone"); setMenu(false); }} />
@@ -738,6 +791,7 @@ export function Thread() {
       <div ref={scroller} className="thread-bg min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3 py-4 md:px-8" style={surface.background ? { background: surface.background } : undefined}>
         <div className="mx-auto flex max-w-3xl flex-col gap-2">
           {!isDemo ? <EphemeralBanner chatId={chat.id} onOpen={() => setEphOpen(true)} /> : null}
+          {isGroup && mentionsOnly.on ? <MentionsOnlyBadge /> : null}
           {folded.visible.map((message, index) => {
             const prev = folded.visible[index - 1];
             const showDay = !prev || dayLabel(prev.createdAt) !== dayLabel(message.createdAt);
@@ -854,6 +908,9 @@ export function Thread() {
               Guardar sticker
             </button>
           ) : null}
+          {selectedMsg.kind === "text" && selectedMsg.body.trim() ? (
+            <ReadAloudButton message={selectedMsg} onDone={(err) => { if (err) setNotice(err); setSelected(null); }} />
+          ) : null}
           {selectedMsg.kind === "text" || selectedMsg.kind === "poll" ? (
             <button
               type="button"
@@ -957,6 +1014,13 @@ export function Thread() {
         {fxOpen ? <FxPicker value={fx} onPick={setFx} /> : null}
         {slowLeft > 0 ? <p className="mx-auto mb-2 max-w-3xl text-center text-xs text-amber">🐢 Modo lento: puedes escribir en {slowLeft} s</p> : groupSettings.slow_seconds && !amAdmin && isGroup ? <p className="mx-auto mb-2 max-w-3xl text-center text-xs text-mute">🐢 Modo lento: 1 mensaje cada {groupSettings.slow_seconds < 60 ? groupSettings.slow_seconds + " s" : groupSettings.slow_seconds / 60 + " min"}</p> : null}
         <MentionSuggest options={mentionOptions} onPick={pickMention} />
+        {quickQ !== null && !channelLocked ? (
+          <QuickReplyMenu
+            query={quickQ}
+            onPick={(r) => pickQuick(r.t)}
+            onManage={() => { setQuickSeed(""); setSheet5("quick"); }}
+          />
+        ) : null}
         <div className="mx-auto flex max-w-3xl items-end gap-2">
           {channelLocked ? (
             <p className="flex h-12 flex-1 items-center justify-center gap-2 rounded-full bg-ink px-4 text-center text-sm text-bone-dim">
@@ -998,6 +1062,10 @@ export function Thread() {
                     <MenuItem label="Contacto" icon={<UserRound className="size-4 text-amber" />} onClick={() => { setAttach(false); setSheet4("contact"); }} />
                     <MenuItem label="Evento" icon={<CalendarDays className="size-4 text-amber" />} onClick={() => { setAttach(false); setSheet4("event"); }} />
                     <MenuItem label="Quiz" icon={<ListChecks className="size-4 text-amber" />} onClick={() => { setAttach(false); setSheet4("quiz"); }} />
+                    <MenuItem label="Mensaje importante" icon={<Zap className="size-4 text-amber" />} onClick={() => { setAttach(false); setSheet5("important"); }} />
+                    {!isDemo ? <MenuItem label={isGroup ? "Recordatorio para el grupo" : "Recordatorio para los dos"} icon={<BellRing className="size-4 text-amber" />} onClick={() => { setAttach(false); setSheet5("reminder"); }} /> : null}
+                    <MenuItem label="Respuestas rápidas" icon={<Zap className="size-4 text-amber" />} onClick={() => { setAttach(false); setQuickSeed(text.trim()); setSheet5("quick"); }} />
+                    {!isDemo ? <MenuItem label="Lista de difusión" icon={<Radio className="size-4 text-amber" />} onClick={() => { setAttach(false); setSheet5("broadcast"); }} /> : null}
                     <MenuItem label="Juegos" icon={<Gamepad2 className="size-4 text-amber" />} onClick={() => { setAttach(false); setSheet4("games"); }} />
                     <MenuItem label={fxOpen ? "Quitar efecto" : "Efecto al enviar"} icon={<Sparkles className="size-4 text-amber" />} onClick={() => { setAttach(false); setFxOpen((v) => !v); if (fxOpen) setFx(null); }} />
                     {!isDemo ? <MenuItem label="Sticker" icon={<Sticker className="size-4 text-amber" />} onClick={() => { setAttach(false); setStickerOpen(true); }} /> : null}
@@ -1037,6 +1105,11 @@ export function Thread() {
                 }}
                 onSelect={(event) => setCaret((event.target as HTMLTextAreaElement).selectionStart ?? 0)}
                 onKeyDown={(event) => {
+                  if (quickHits.length && (event.key === "Enter" || event.key === "Tab") && !event.shiftKey) {
+                    event.preventDefault();
+                    pickQuick(quickHits[0].t);
+                    return;
+                  }
                   if (mentionOptions.length && (event.key === "Enter" || event.key === "Tab") && !event.shiftKey) {
                     event.preventDefault();
                     pickMention(mentionOptions[0]);
@@ -1145,6 +1218,11 @@ export function Thread() {
       {sheet4 === "gallery" ? <GallerySheet chat={chat} messages={folded.visible} onZoom={setZoom} onJump={jumpTo} onClose={() => setSheet4(null)} /> : null}
       {sheet4 === "lock" ? <LockSheet chat={chat} onClose={() => setSheet4(null)} onDone={setNotice} /> : null}
       {sheet4 === "tone" ? <ToneSheet chat={chat} onClose={() => setSheet4(null)} /> : null}
+      {sheet5 === "quick" ? <QuickRepliesSheet initialText={quickSeed} onClose={() => setSheet5(null)} /> : null}
+      {sheet5 === "jump" ? <JumpDateSheet messages={folded.visible} onJump={jumpTo} onClose={() => setSheet5(null)} /> : null}
+      {sheet5 === "important" ? <ImportantComposer onClose={() => setSheet5(null)} onSend={(body) => void sendStructured({ kind: "text", body: "❗ " + body, p4: { t: "imp" } })} /> : null}
+      {sheet5 === "reminder" ? <GroupReminderSheet chat={chat} onClose={() => setSheet5(null)} onSend={async (t, at) => { const err = await scheduleReminder(t, at); if (!err) setNotice("Recordatorio creado ✅ Llega el " + new Date(at).toLocaleString("es-CO", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) + "."); return err; }} /> : null}
+      {sheet5 === "broadcast" ? <BroadcastSheet onClose={() => setSheet5(null)} /> : null}
       {receiptsFor ? <ReceiptsSheet chat={chat} message={receiptsFor} onClose={() => setReceiptsFor(null)} /> : null}
       {reminderFor ? <ReminderSheet chat={chat} message={reminderFor} onClose={() => setReminderFor(null)} onDone={setNotice} /> : null}
       {forwardFor ? <ForwardDialog message={forwardFor} onClose={() => setForwardFor(null)} onDone={(t) => setNotice(t)} /> : null}
@@ -1234,7 +1312,7 @@ function Bubble({
   chat: Chat;
   marks: { who: string; option: number; t: string; at: number }[];
   onceOpenedBy?: string[];
-  onMove: (targetId: string, option: number, t: "mv" | "paid") => void;
+  onMove: (targetId: string, option: number, t: "mv" | "paid" | "ack") => void;
   onPaid: (amount: number, note: string) => Promise<string>;
   onDoubleTap: () => void;
   starred?: boolean;
@@ -1266,7 +1344,7 @@ function Bubble({
   const SWIPE = 56;
   const lastTap = useRef(0);
   const p4t = message.p4?.t;
-  const hideBody = p4t === "loc" || p4t === "contact" || p4t === "ttt" || p4t === "rps" || p4t === "dice" || p4t === "coin" || p4t === "ppcreq";
+  const hideBody = p4t === "loc" || p4t === "contact" || p4t === "ttt" || p4t === "rps" || p4t === "dice" || p4t === "coin" || p4t === "ppcreq" || p4t === "imp" || p4t === "rem";
   const jumbo = message.kind === "text" && !message.p4 ? jumboCount(message.body) : 0;
   const album = message.kind === "image" && p4t === "album";
   const round = message.kind === "video" && p4t === "round" && !!message.mediaUrl;
@@ -1380,6 +1458,19 @@ function Bubble({
         ) : null}
         {once ? <OnceBubble message={message} chatId={chat.id} mine={mine} openedBy={onceOpenedBy} /> : null}
         {round ? <SaverGate kind="video"><RoundVideo src={message.mediaUrl!} /></SaverGate> : null}
+        {message.kind === "text" && message.p4?.t === "imp" ? (
+          <ImportantCard
+            message={message}
+            chat={chat}
+            author={whoOf(message, myNick, chat.id)}
+            me={myNick || "__me__"}
+            marks={marks}
+            highlight={highlight}
+            onAck={() => onMove(message.id, 1, "ack")}
+          />
+        ) : null}
+        {message.kind === "text" && message.p4?.t === "rem" ? <ReminderCard message={message} at={message.p4.at} text={message.p4.text} go={message.p4.go} /> : null}
+        {message.p4?.t === "bc" ? <BroadcastTag /> : null}
         {message.p4 && message.kind !== "poll" ? (
           <P4Content message={message} chat={chat} myNick={myNick} marks={marks} onZoom={onZoom} onMove={onMove} onPaid={onPaid} />
         ) : null}
@@ -1464,7 +1555,7 @@ function Bubble({
         ) : message.kind === "poll" && p4t === "quiz" ? (
           <QuizCard poll={message} folded={folded} onVote={(o) => onVote(o)} />
         ) : message.kind === "poll" ? (
-          <PollCard poll={message} tally={pollTally(folded, message)} onVote={onVote} onClosePoll={onClosePoll} />
+          <PollCard poll={message} tally={pollTally(folded, message)} onVote={onVote} onClosePoll={onClosePoll} votersSlot={<PollVoters options={message.options ?? []} votes={folded.votes.get(message.id)} />} />
         ) : null}
         {message.kind === "payment" ? <PaymentCard message={message} chatTitle={chatTitle} myNick={myNick} /> : null}
         {message.kind === "text" && jumbo ? (

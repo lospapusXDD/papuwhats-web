@@ -248,12 +248,16 @@ export function PollCard({
   tally,
   onVote,
   onClosePoll,
+  votersSlot,
 }: {
   poll: Message;
   tally: PollTally;
   onVote: (option: number, picks?: number[]) => void;
   onClosePoll?: () => void;
+  /** Reto 5: lista de quién votó (no sale en las anónimas). */
+  votersSlot?: ReactNode;
 }) {
+  const anon = poll.p4?.t === "anon";
   const options = poll.options ?? [];
   const multi = !!poll.multi;
   const closed = tally.closed;
@@ -276,7 +280,7 @@ export function PollCard({
         <BarChart3 className="mt-0.5 size-4 shrink-0 text-amber" aria-hidden="true" />
         <span className="text-pretty break-words">{poll.body}</span>
       </p>
-      <p className="mb-2 text-xs text-bone-dim">{closed ? "Encuesta cerrada" : multi ? "Puedes elegir varias" : "Elige una"}</p>
+      <p className="mb-2 text-xs text-bone-dim">{anon ? "🕶️ Anónima · " : ""}{closed ? "Encuesta cerrada" : multi ? "Puedes elegir varias" : "Elige una"}</p>
       <div className="flex flex-col gap-1.5" role={multi ? "group" : "radiogroup"} aria-label="Opciones de la encuesta">
         {options.map((opt, i) => {
           const count = tally.counts[i] ?? 0;
@@ -315,6 +319,7 @@ export function PollCard({
         {closed && tally.closesAt ? " · cerró " + closeLabel(tally.closesAt) : ""}
         {!closed && tally.mine >= 0 && !multi ? " · toca tu opción otra vez para quitar el voto" : ""}
       </p>
+      {!anon && votersSlot ? votersSlot : null}
       {!closed && onClosePoll && poll.author === "me" ? (
         <button type="button" className="mt-2 text-xs font-semibold text-amber" onClick={onClosePoll}>
           Cerrar encuesta ya
@@ -337,9 +342,10 @@ export function PollComposer({
   onCreate,
   onClose,
 }: {
-  onCreate: (question: string, options: string[], extra?: { multi?: boolean; closesAt?: number }) => void;
+  onCreate: (question: string, options: string[], extra?: { multi?: boolean; closesAt?: number; anon?: boolean }) => void;
   onClose: () => void;
 }) {
+  const [anon, setAnon] = useState(false);
   const [question, setQuestion] = useState("");
   const [options, setOptions] = useState(["", ""]);
   const [error, setError] = useState("");
@@ -365,7 +371,7 @@ export function PollComposer({
       }
       closesAt = t;
     }
-    onCreate(clean.question, clean.options, { multi, closesAt });
+    onCreate(clean.question, clean.options, { multi, closesAt, anon });
     onClose();
   }
 
@@ -406,6 +412,13 @@ export function PollComposer({
         <label className="flex items-center justify-between gap-3 rounded-xl border border-line px-3 py-2 text-sm">
           <span>Permitir varias respuestas</span>
           <input type="checkbox" checked={multi} onChange={(e) => setMulti(e.target.checked)} className="size-4 accent-amber" />
+        </label>
+        <label className="flex items-center justify-between gap-3 rounded-xl border border-line px-3 py-2 text-sm">
+          <span>
+            Anónima
+            <span className="block text-xs text-mute">Nadie del chat ve quién votó qué, solo los totales</span>
+          </span>
+          <input type="checkbox" checked={anon} onChange={(e) => setAnon(e.target.checked)} className="size-4 accent-amber" />
         </label>
         <label className="flex flex-col gap-1 text-sm">
           <span className="text-bone-dim">Cierre de la encuesta</span>

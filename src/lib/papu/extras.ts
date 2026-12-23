@@ -378,7 +378,13 @@ export type P4 =
   | { t: "st"; text?: string; thumb?: string }
   | { t: "pq"; g: string; q: string }
   | { t: "mv"; cell?: number }
-  | { t: "paid" };
+  | { t: "paid" }
+  // Reto 5 (ideas con Grok)
+  | { t: "anon" }
+  | { t: "imp" }
+  | { t: "ack" }
+  | { t: "rem"; at: number; text: string; go?: boolean }
+  | { t: "bc"; list?: string };
 
 export const FX = ["confetti", "hearts", "fire", "stars"] as const;
 export type FxId = (typeof FX)[number];
@@ -438,6 +444,18 @@ export function sanitizeP4(raw: unknown): P4 | undefined {
       const cell = num(r.cell, 0, 8);
       return { t: "mv", cell: cell === null ? undefined : Math.floor(cell) };
     }
+    case "anon":
+    case "imp":
+    case "ack":
+      return { t: r.t };
+    case "rem": {
+      const at = num(r.at, 1, 9e15);
+      const text = str(r.text, 300);
+      if (at === null || !text) return undefined;
+      return { t: "rem", at: Math.floor(at), text, ...(r.go === true ? { go: true } : {}) };
+    }
+    case "bc":
+      return { t: "bc", list: str(r.list, 40) };
     default:
       return undefined;
   }

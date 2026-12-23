@@ -32,6 +32,13 @@ import {
   type StickerShape,
 } from "@/lib/papu/plus3";
 import { BUBBLES, DEFAULT_QUICK, FONTS, FONT_SCALES, MODES, PALETTES, useStyle } from "@/lib/papu/style";
+
+const HOURS = Array.from({ length: 24 }, (_, h) => h);
+function hourLabel(h: number) {
+  const ampm = h < 12 ? "a. m." : "p. m.";
+  const v = h % 12 === 0 ? 12 : h % 12;
+  return v + " " + ampm;
+}
 import { CALL_TONES, MSG_TONES, previewTone } from "@/lib/papu/audio";
 import { Avatar } from "@/components/papu/avatar";
 import { Sheet } from "@/components/papu/plus2";
@@ -854,7 +861,32 @@ export function PersonalizeSheet({ onClose }: { onClose: () => void }) {
             </button>
           ))}
         </div>
-        {prefs.mode === "auto" ? <p className="mt-2 text-xs text-mute">Claro de 7 a. m. a 7 p. m. y oscuro el resto.</p> : null}
+        {prefs.mode === "auto" ? (
+          <div className="mt-3 flex flex-col gap-2 text-sm">
+            <p className="text-xs text-mute">Se pone oscuro solo en este horario y claro el resto del día.</p>
+            <div className="flex items-center gap-2">
+              <label className="flex flex-1 flex-col gap-1">
+                <span className="text-xs text-bone-dim">Desde</span>
+                <select value={prefs.nightFrom} onChange={(e) => update({ nightFrom: Number(e.target.value) })} className="h-10 rounded-xl border border-line bg-ink px-2 text-sm outline-none focus:border-amber" aria-label="Oscuro desde">
+                  {HOURS.map((h) => <option key={h} value={h}>{hourLabel(h)}</option>)}
+                </select>
+              </label>
+              <label className="flex flex-1 flex-col gap-1">
+                <span className="text-xs text-bone-dim">Hasta</span>
+                <select value={prefs.nightTo} onChange={(e) => update({ nightTo: Number(e.target.value) })} className="h-10 rounded-xl border border-line bg-ink px-2 text-sm outline-none focus:border-amber" aria-label="Oscuro hasta">
+                  {HOURS.map((h) => <option key={h} value={h}>{hourLabel(h)}</option>)}
+                </select>
+              </label>
+            </div>
+          </div>
+        ) : null}
+        {prefs.mode === "system" ? <p className="mt-2 text-xs text-mute">Cambia solo cuando el celular o el PC pasa a modo oscuro.</p> : null}
+        {prefs.mode === "auto" || prefs.mode === "system" ? (
+          <label className="mt-2 flex items-center justify-between gap-3 text-sm">
+            <span className="text-bone-dim">De noche, negro puro (gasta menos batería)</span>
+            <input type="checkbox" checked={prefs.nightAmoled} onChange={(e) => update({ nightAmoled: e.target.checked })} className="size-4 accent-amber" />
+          </label>
+        ) : null}
       </Row>
       <Row label="Burbujas">
         <div className="flex flex-wrap gap-2">

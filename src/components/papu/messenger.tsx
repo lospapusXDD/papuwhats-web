@@ -12,6 +12,7 @@ import { Calls, InfoDrawer, Settings as SettingsView, Updates } from "@/componen
 import { CallOverlay } from "@/components/papu/call-overlay";
 import { JoinFromUrl } from "@/components/papu/plus3";
 import { AddFromUrl, ReminderToaster } from "@/components/papu/plus4";
+import { ConnectionBanner } from "@/components/papu/plus5";
 
 const nav: { id: AppView; label: string; icon: typeof MessageCircle }[] = [
   { id: "chats", label: "Chats", icon: MessageCircle },
@@ -115,6 +116,7 @@ export function Messenger() {
   return (
     <div className="relative flex h-dvh flex-col overflow-hidden bg-ink text-bone">
       <div className="app-glow" aria-hidden="true" />
+      <ConnectionBanner />
       <NotificationBanner />
       <div className="relative flex min-h-0 flex-1">
         <aside className="hidden w-20 shrink-0 flex-col items-center gap-2 border-r border-line bg-panel py-3 md:flex">

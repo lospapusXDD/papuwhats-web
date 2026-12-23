@@ -5,6 +5,7 @@ import { usePapu } from "@/lib/papu/store";
 import { startLive } from "@/lib/papu/plus2-live";
 import { startPlus3 } from "@/lib/papu/plus3-live";
 import { startPlus4 } from "@/lib/papu/plus4-live";
+import { startPlus5 } from "@/lib/papu/plus5-live";
 
 export function PapuRoot() {
   const sessionUserId = usePapu((s) => s.sessionUserId);
@@ -17,6 +18,7 @@ export function PapuRoot() {
     startLive();
     startPlus3();
     startPlus4();
+    startPlus5();
     return unsub;
   }, []);
 
