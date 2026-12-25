@@ -31,6 +31,7 @@ import {
   type ApiInvitePeek,
   type StickerShape,
 } from "@/lib/papu/plus3";
+import { isNavidadActive } from "@/lib/papu/navidad";
 import { BUBBLES, DEFAULT_QUICK, FONTS, FONT_SCALES, MODES, PALETTES, useStyle } from "@/lib/papu/style";
 
 const HOURS = Array.from({ length: 24 }, (_, h) => h);
@@ -51,6 +52,8 @@ const btnSoft = cn(btn, "border border-line bg-ink text-bone hover:border-amber"
 const input = "h-12 w-full rounded-xl border border-line bg-ink px-4 text-base text-bone outline-none placeholder:text-mute focus:border-amber";
 const chip = (on: boolean) =>
   cn("h-9 rounded-full px-3.5 text-sm font-semibold transition active:scale-[0.96]", on ? "bg-amber text-ink" : "border border-line bg-ink text-bone-dim hover:text-bone");
+
+const NAVIDAD_QUICK = typeof window !== "undefined" && isNavidadActive() ? ["🎄", "🎅", "🎁", "❄️", "⭐", "🔔"] : null;
 
 export const AVATAR_EMOJIS = "😎 🤠 👻 💀 🤖 👽 🐱 🐶 🦊 🐼 🐸 🐵 🦁 🐯 🐺 🦄 🐲 🐙 🦈 🐝 🍕 🍔 🌮 🍩 🎮 🎧 🎸 ⚽ 🏀 🏆 🔥 ⚡ 🌙 ⭐ 🌈 💎 👑 🎩 🧠 💸".split(" ");
 export const AVATAR_COLORS = ["#e2a15a", "#a34132", "#1b5c3d", "#2563eb", "#7c3aed", "#db2777", "#0d9488", "#ca8a04", "#475569", "#111827"];
@@ -1010,8 +1013,17 @@ export function PersonalizeSheet({ onClose }: { onClose: () => void }) {
             ))}
           </div>
         ) : null}
+        {NAVIDAD_QUICK && prefs.quick.join() !== NAVIDAD_QUICK.join() ? (
+          <button
+            type="button"
+            className="mt-3 inline-flex items-center gap-2 rounded-full border border-line px-3 py-1.5 text-xs font-semibold"
+            onClick={() => update({ quick: NAVIDAD_QUICK })}
+          >
+            🎄 Usar reacciones navideñas
+          </button>
+        ) : null}
         {prefs.quick.join() !== DEFAULT_QUICK.join() ? (
-          <button type="button" className="mt-2 text-xs text-bone-dim underline" onClick={() => update({ quick: DEFAULT_QUICK })}>
+          <button type="button" className="mt-2 block text-xs text-bone-dim underline" onClick={() => update({ quick: DEFAULT_QUICK })}>
             Volver a las de siempre
           </button>
         ) : null}

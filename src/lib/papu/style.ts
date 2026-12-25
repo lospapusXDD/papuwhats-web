@@ -19,6 +19,7 @@ export const PALETTES = [
   { id: "lava", label: "Lava", accent: "#ff6b4a", bubble: "#6b2414" },
   { id: "uva", label: "Uva", accent: "#b18cff", bubble: "#3f2a78" },
   { id: "oro", label: "Oro", accent: "#ffd166", bubble: "#5a4512" },
+  { id: "navidad", label: "Navidad", accent: "#f2c14e", bubble: "#8f1d24" },
 ] as const;
 
 export const MODES = [

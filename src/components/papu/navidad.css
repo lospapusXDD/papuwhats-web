@@ -1,0 +1,229 @@
+/* Navidad Papu · PapusWhats. Todo va bajo .pnv- para no chocar con la app. */
+.pnv-banner {
+  position: fixed;
+  top: max(8px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 16px);
+  padding: 8px 10px 8px 14px;
+  border-radius: 999px;
+  color: #fff8e7;
+  background: linear-gradient(100deg, #8f1420 0%, #b3202c 38%, #14532d 100%);
+  border: 1.5px solid #e8c15a;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 230, 160, 0.25);
+  font-family: "Outfit", ui-sans-serif, system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.2;
+  animation: pnv-in 0.45s ease-out both;
+}
+.pnv-banner::before {
+  content: "";
+  position: absolute;
+  inset: -1.5px;
+  border-radius: inherit;
+  pointer-events: none;
+  background-image: radial-gradient(circle, #f6d77a 1.4px, transparent 1.8px);
+  background-size: 14px 14px;
+  background-position: 0 -6px;
+  -webkit-mask: linear-gradient(#000, transparent 45%);
+  mask: linear-gradient(#000, transparent 45%);
+  opacity: 0.55;
+}
+.pnv-title { font-weight: 700; letter-spacing: 0.01em; white-space: nowrap; }
+.pnv-title b { color: #f6d77a; font-weight: 700; }
+.pnv-sub { color: #f3e3bd; font-size: 12px; white-space: nowrap; }
+.pnv-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(246, 215, 122, 0.7);
+  background: rgba(0, 0, 0, 0.22);
+  color: #fff4d6;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  text-decoration: none;
+  transition: transform 0.15s, background 0.15s;
+}
+.pnv-btn:hover { background: rgba(0, 0, 0, 0.38); }
+.pnv-btn:active { transform: scale(0.96); }
+.pnv-btn.pnv-gold { background: linear-gradient(#f6d77a, #d9a93c); color: #3b2206; border-color: #f6d77a; }
+.pnv-btn.pnv-gold:hover { background: linear-gradient(#fbe3a0, #e2b64c); }
+.pnv-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: #f8e7bf;
+  font-size: 18px;
+  cursor: pointer;
+}
+.pnv-x:hover { background: rgba(255, 255, 255, 0.12); }
+.pnv-mini {
+  position: fixed;
+  right: 10px;
+  bottom: calc(76px + env(safe-area-inset-bottom));
+  z-index: 40;
+  width: 38px;
+  height: 38px;
+  border-radius: 999px;
+  border: 1.5px solid #e8c15a;
+  background: linear-gradient(135deg, #8f1420, #14532d);
+  font-size: 18px;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+}
+@media (min-width: 768px) { .pnv-mini { bottom: 14px; } }
+@media (max-width: 640px) {
+  .pnv-banner { gap: 6px; padding: 7px 6px 7px 12px; font-size: 13px; border-radius: 999px; flex-wrap: nowrap; justify-content: center; }
+  .pnv-sub { display: none; }
+  .pnv-btn { height: 30px; padding: 0 9px; font-size: 12px; }
+  .pnv-banner .pnv-x { width: 26px; height: 26px; }
+}
+
+/* Nieve */
+.pnv-snow { position: fixed; inset: 0; z-index: 35; pointer-events: none; overflow: hidden; }
+.pnv-flake {
+  position: absolute;
+  top: -24px;
+  color: #fff;
+  text-shadow: 0 0 6px rgba(180, 210, 255, 0.8);
+  opacity: 0;
+  animation-name: pnv-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+@keyframes pnv-fall {
+  0% { transform: translate3d(0, -4vh, 0); opacity: 0; }
+  8% { opacity: var(--o, 0.7); }
+  90% { opacity: var(--o, 0.7); }
+  100% { transform: translate3d(var(--dx, 20px), 106vh, 0) rotate(360deg); opacity: 0; }
+}
+
+/* Esferas */
+.pnv-sphere {
+  position: fixed;
+  z-index: 45;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  transform: translate(-50%, -50%);
+  transition: opacity 0.3s;
+}
+.pnv-sphere::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -5px;
+  width: 6px;
+  height: 6px;
+  transform: translateX(-50%);
+  border-radius: 1px;
+  background: linear-gradient(#f6d77a, #b8862b);
+}
+.pnv-sphere i {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 28%, #ffb3b3 0 10%, #e0313b 32%, #8f1420 78%);
+  box-shadow: inset -2px -3px 5px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(246, 215, 122, 0.75), 0 2px 6px rgba(0, 0, 0, 0.45);
+  animation: pnv-swing 3.6s ease-in-out infinite;
+  transform-origin: 50% -5px;
+}
+.pnv-sphere i::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  top: 9px;
+  height: 3px;
+  background: linear-gradient(90deg, transparent, #f6d77a 30%, #f6d77a 70%, transparent);
+  opacity: 0.9;
+}
+.pnv-sphere[data-c="green"] i { background: radial-gradient(circle at 32% 28%, #b8f0c8 0 10%, #2e9d55 32%, #0f4d27 78%); }
+.pnv-sphere[data-c="gold"] i { background: radial-gradient(circle at 32% 28%, #fff3c4 0 10%, #e8b93f 32%, #8a6112 78%); }
+.pnv-sphere[data-c="gold"] i::after { background: linear-gradient(90deg, transparent, #8f1420 30%, #8f1420 70%, transparent); }
+.pnv-sphere:hover i { filter: brightness(1.15); }
+.pnv-sphere.pnv-found { opacity: 0.55; }
+.pnv-sphere.pnv-found::after {
+  content: "✓";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 800;
+  color: #fff;
+  text-shadow: 0 1px 2px #000;
+}
+@keyframes pnv-swing { 0%, 100% { transform: rotate(-6deg); } 50% { transform: rotate(6deg); } }
+
+/* Aviso de esfera encontrada */
+.pnv-pop {
+  position: fixed;
+  left: 50%;
+  bottom: calc(84px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 90;
+  width: min(340px, calc(100vw - 24px));
+  padding: 16px 16px 14px;
+  border-radius: 20px;
+  color: #fff8e7;
+  background: linear-gradient(160deg, #1d3b27, #10241a 60%, #3a0f14);
+  border: 1.5px solid #e8c15a;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+  font-family: "Outfit", ui-sans-serif, system-ui, sans-serif;
+  text-align: center;
+  animation: pnv-up 0.35s ease-out both;
+}
+.pnv-pop .pnv-big { font-size: 34px; line-height: 1; }
+.pnv-pop h2 { margin: 6px 0 2px; font-family: "Fraunces", Georgia, serif; font-size: 24px; color: #f6d77a; }
+.pnv-pop p { margin: 0 0 10px; font-size: 13px; color: #f1e2c2; }
+.pnv-dots { display: flex; justify-content: center; gap: 5px; margin-bottom: 12px; }
+.pnv-dots span { width: 12px; height: 12px; border-radius: 50%; border: 1px solid #e8c15a; background: transparent; }
+.pnv-dots span.on { background: radial-gradient(circle at 35% 30%, #ff9a9a, #c8202c); }
+.pnv-dots span.on:nth-child(3n) { background: radial-gradient(circle at 35% 30%, #a8ecc0, #1f8a45); }
+.pnv-dots span.on:nth-child(3n + 2) { background: radial-gradient(circle at 35% 30%, #fff0b8, #d9a93c); }
+.pnv-pop .pnv-actions { display: flex; justify-content: center; gap: 8px; }
+
+@keyframes pnv-in { from { opacity: 0; transform: translate(-50%, -12px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@keyframes pnv-up { from { opacity: 0; transform: translate(-50%, 16px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@media (prefers-reduced-motion: reduce) {
+  .pnv-banner, .pnv-pop, .pnv-sphere i { animation: none; }
+  .pnv-snow { display: none; }
+}
+
+/* La app se corre debajo del aviso para que no tape títulos, botones ni cabeceras (celular y PC).
+   Se usa padding en <body> (y no margen en la app) para que el margen no se colapse y la página no se desplace. */
+body {
+  transition: padding-top 0.35s ease;
+}
+.h-dvh {
+  transition: height 0.35s ease;
+}
+html.pnv-shift body {
+  padding-top: var(--pnv-shift, 0px);
+}
+html.pnv-shift .h-dvh {
+  height: calc(100dvh - var(--pnv-shift, 0px)) !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  body, .h-dvh { transition: none; }
+}
