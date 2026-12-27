@@ -1,0 +1,16 @@
+/* Pacto Papu: el mismo sello del registro de PapusBank, con los colores de PapusWhats. */
+.pacto { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 12px; align-items: center; margin-bottom: 1rem; padding: 10px 12px 10px 10px;
+  border-radius: 14px; cursor: pointer; border: 1px dashed color-mix(in oklab, var(--color-amber) 60%, transparent); background: color-mix(in oklab, var(--color-amber) 6%, transparent); }
+.pacto-hueco { position: relative; width: 58px; height: 58px; border-radius: 50%; border: 2px dashed color-mix(in oklab, var(--color-amber) 75%, transparent); }
+.pacto-hueco input { position: absolute; inset: -4px; width: 66px; height: 66px; margin: 0; opacity: 0; cursor: pointer; z-index: 2; }
+.pacto-hueco svg { position: absolute; inset: -4px; width: 62px; height: 62px; opacity: 0.22; filter: grayscale(0.7); pointer-events: none; }
+.pacto-hueco:has(input:focus-visible) { outline: 3px solid var(--color-bone); outline-offset: 5px; }
+.pacto label { display: block; font-weight: 600; color: var(--color-bone); cursor: pointer; }
+.pacto p { margin: 2px 0 0; font-size: 13px; line-height: 1.45; color: var(--color-bone-dim); }
+.pacto a { color: var(--color-amber); text-decoration: underline; text-underline-offset: 2px; }
+.pacto[data-sellado="true"] { border-style: solid; background: color-mix(in oklab, var(--color-amber) 14%, transparent); }
+.pacto[data-sellado="true"] .pacto-hueco { border-color: transparent; }
+.pacto[data-sellado="true"] svg { opacity: 1; filter: none; transform: rotate(-12deg); animation: pacto-sellar 0.24s cubic-bezier(0.2, 1.3, 0.4, 1); }
+.pacto[data-falta="true"] { border: 1px solid var(--color-clay-bright); }
+@keyframes pacto-sellar { from { opacity: 0; transform: scale(1.7) rotate(8deg); } }
+@media (prefers-reduced-motion: reduce) { .pacto[data-sellado="true"] svg { animation: none; } }
