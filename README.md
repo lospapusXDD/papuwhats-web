@@ -20,6 +20,7 @@ Nueva versión remodelada de **PapuWhats**, la aplicación de mensajería privad
 - ✏️ **Editar y copiar:** tus textos se pueden editar durante 15 minutos (aparece «editado»).
 - 🔍 **Buscar en el chat:** menú ⋮ → Buscar en el chat, con resaltado y flechas entre resultados.
 - ✍️ **Formato y emojis:** `*negrita*`, `_cursiva_`, `~tachado~`, ` ```mono``` `, enlaces tocables y selector de emojis en español.
+- 🏦 **Pacto Papu:** al crear cuenta se aceptan los términos de PapusBank con un sello (`src/components/papu/pacto.tsx`). La web usa una copia del build con ese cambio aplicado a mano (`assets/pages-entry-PactoPapu1.js`); el próximo `./build-pages.sh` ya lo trae desde el código y la reemplaza.
 - 💸 **Enviar PPC desde el chat:** 📎 → Enviar PPC. Usa la misma transferencia de PapusBank (`POST /api/bank/transfer`) y solo después publica la tarjeta en el chat. Quien la recibe puede comprobarla en sus movimientos del banco, así un pago falso se nota.
 
 Las reacciones, votos y ediciones viajan como mensajes JSON (`{"kind":"reaction"|"vote"|"edit","targetId":…}`), así funcionan con el servidor actual sin tocar la base de datos.

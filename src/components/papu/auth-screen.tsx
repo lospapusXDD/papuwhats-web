@@ -6,6 +6,7 @@ import { playError, playSuccess, unlockAudio } from "@/lib/papu/audio";
 import { DEMO_EMAIL, DEMO_PASSWORD } from "@/lib/papu/seed";
 import { usePapu } from "@/lib/papu/store";
 import { Logo } from "@/components/papu/logo";
+import { PACTO_FALTA, PactoPapu } from "@/components/papu/pacto";
 
 const features = [
   { icon: ShieldCheck, title: "Dos pasos", text: "Clave y un código de seis dígitos antes de entrar." },
@@ -36,6 +37,7 @@ export function AuthScreen() {
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [show, setShow] = useState(false);
+  const [pacto, setPacto] = useState(false);
   const [error, setError] = useState("");
   const [digits, setDigits] = useState<string[]>(["", "", "", "", "", ""]);
   const [shake, setShake] = useState(false);
@@ -80,6 +82,12 @@ export function AuthScreen() {
   async function submitAccount(event: FormEvent) {
     event.preventDefault();
     unlockAudio();
+    if (mode === "register" && !pacto) {
+      playError();
+      setError(PACTO_FALTA);
+      document.getElementById("pacto-papu")?.focus();
+      return;
+    }
     const result = await beginAuth({ mode, name, email, password, confirm });
     if (!result.ok) {
       playError();
@@ -367,10 +375,18 @@ export function AuthScreen() {
                               placeholder="Repite la clave"
                             />
                           </div>
+                          <PactoPapu
+                            sellado={pacto}
+                            falta={error === PACTO_FALTA}
+                            onChange={(value) => {
+                              setPacto(value);
+                              if (value && error === PACTO_FALTA) setError("");
+                            }}
+                          />
                         </motion.div>
                       ) : null}
                     </AnimatePresence>
-                    {error ? <p className="mb-4 text-sm text-clay-bright">{error}</p> : null}
+                    {error ? <p role="alert" className="mb-4 text-sm text-clay-bright">{error}</p> : null}
                     <button type="submit" className="btn-sheen h-12 w-full rounded-full bg-amber text-base font-semibold text-ink active:scale-[0.96]">
                       {mode === "login" ? "Continuar" : "Crear y verificar"}
                     </button>
