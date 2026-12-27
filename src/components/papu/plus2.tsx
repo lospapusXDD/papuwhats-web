@@ -6,6 +6,7 @@ import { Ban, Bell, BellOff, CalendarClock, Clock, Crown, Eye, Flag, LogOut, Pin
 import { cn } from "@/lib/cn";
 import { PapuApi } from "@/lib/papu/api";
 import { refreshGroupsNow, usePapu } from "@/lib/papu/store";
+import { e2Preparar, e2Reportar } from "@/lib/papu/e2ee";
 import {
   EPHEMERAL_OPTIONS,
   Plus2,
@@ -190,7 +191,13 @@ export function ScheduleDialog({ chat, initialText, onClose, onScheduled }: { ch
             const date = new Date(when);
             const bad = validateScheduleTime(date);
             if (bad) return setError(bad);
-            const r = await Plus2.schedule(chat.id, text.trim(), date);
+            let sobre: string;
+            try {
+              sobre = await e2Preparar(chat.id, text.trim(), usePapu.getState().sessionUserId);
+            } catch (e) {
+              return setError((e as Error).message);
+            }
+            const r = await Plus2.schedule(chat.id, sobre, date);
             if (!r.ok) return setError(r.error);
             setText("");
             onScheduled();
@@ -232,7 +239,7 @@ export function ScheduleDialog({ chat, initialText, onClose, onScheduled }: { ch
 }
 
 // ═══════════════ PW8 · reportar ═══════════════
-export function ReportDialog({ nick, messageId, onClose }: { nick: string; messageId?: string; onClose: () => void }) {
+export function ReportDialog({ nick, messageId, chatId, onClose }: { nick: string; messageId?: string; chatId?: string; onClose: () => void }) {
   const [reason, setReason] = useState("");
   const [alsoBlock, setAlsoBlock] = useState(false);
   const [error, setError] = useState("");
@@ -263,6 +270,14 @@ export function ReportDialog({ nick, messageId, onClose }: { nick: string; messa
               onClick={() => run(async () => {
                 const r = await Plus2.report(nick, reason.trim(), messageId && /^\d+$/.test(messageId) ? Number(messageId) : undefined);
                 if (!r.ok) return setError(r.error);
+                // Mensaje cifrado: con el reporte va la llave de ese mensaje, y de ninguno más.
+                if (chatId && messageId) {
+                  try {
+                    await e2Reportar(chatId, messageId, reason.trim());
+                  } catch (e) {
+                    return setError("El reporte llegó, pero sin el mensaje: " + (e as Error).message);
+                  }
+                }
                 if (alsoBlock) {
                   const err = await setBlocked(nick, true);
                   if (err) return setError("Reporte enviado, pero no pude bloquear: " + err);

@@ -9,6 +9,7 @@ import type { Story, Tone } from "@/lib/papu/types";
 import { Avatar } from "@/components/papu/avatar";
 import { DmSafety, GroupInfo, Plus2Settings, Sheet } from "@/components/papu/plus2";
 import { Plus2, canUpload, isGroupChatId, resolveMediaUrl, type ApiStatus } from "@/lib/papu/plus2";
+import { AjusteCifrado, ImgMedio } from "@/components/papu/e2ee";
 import { Eye, ImagePlus, Trash2 } from "lucide-react";
 import { Camera } from "lucide-react";
 import { AvatarEditor, PersonalizeButton } from "@/components/papu/plus3";
@@ -754,6 +755,7 @@ export function Settings() {
           </div>
         </div>
 
+        <AjusteCifrado />
         <Plus2Settings />
         <Plus4Settings />
         <Plus5Settings />
@@ -777,7 +779,7 @@ export function InfoDrawer() {
   const toggleMute = usePapu((s) => s.toggleMute);
   const chat = data?.chats.find((item) => item.id === activeChatId);
   if (!chat) return null;
-  const images = chat.messages.filter((message) => message.kind === "image" && message.mediaUrl);
+  const images = chat.messages.filter((message) => message.kind === "image" && message.mediaUrl && !message.once);
   const files = chat.messages.filter((message) => message.kind === "file");
 
   return (
@@ -819,7 +821,7 @@ export function InfoDrawer() {
           <p className="text-sm font-semibold">Imágenes</p>
           <div className="mt-3 grid grid-cols-3 gap-2">
             {images.map((message) => (
-              <img key={message.id} src={message.mediaUrl} alt={message.body || "Imagen"} className="aspect-square w-full rounded-lg object-cover" />
+              <ImgMedio key={message.id} src={message.mediaUrl} alt={message.body || "Imagen"} className="aspect-square w-full rounded-lg object-cover" />
             ))}
           </div>
         </div>

@@ -51,6 +51,8 @@ export type Message = {
   once?: boolean;
   /** Reto 4: respuesta automática de ausente (la manda el servidor). */
   auto?: boolean;
+  /** Cifrado de extremo a extremo: cómo llegó (sin definir = chat sin cifrar). */
+  e2?: import("@/lib/papu/e2ee").MarcaE2;
 };
 
 export type Chat = {

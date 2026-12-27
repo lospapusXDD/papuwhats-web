@@ -11,6 +11,7 @@ import { AtSign, BellRing, CalendarDays, Check, Megaphone, Plus, Radio, Trash2, 
 import { cn } from "@/lib/cn";
 import { PapuApi } from "@/lib/papu/api";
 import { Plus2, isGroupChatId } from "@/lib/papu/plus2";
+import { e2Preparar } from "@/lib/papu/e2ee";
 import { usePapu } from "@/lib/papu/store";
 import type { Chat, Message } from "@/lib/papu/types";
 import { Sheet } from "@/components/papu/plus2";
@@ -576,7 +577,13 @@ export function useScheduleReminder(chat: Chat | undefined, sendStructured: (m: 
     if (!chat) return "Abre un chat primero.";
     if (!PapuApi.getToken()) return "Esto necesita el servidor. Inicia sesión con tu cuenta.";
     const go = JSON.stringify({ kind: "text", body: "⏰ Recordatorio: " + text, p4: { t: "rem", at, text, go: true } });
-    const r = await Plus2.schedule(chat.id, go, new Date(at));
+    let sobre: string;
+    try {
+      sobre = await e2Preparar(chat.id, go, usePapu.getState().sessionUserId);
+    } catch (e) {
+      return (e as Error).message;
+    }
+    const r = await Plus2.schedule(chat.id, sobre, new Date(at));
     if (!r.ok) return r.notReady ? "Los mensajes programados todavía no están en el servidor." : r.error;
     const ok = await sendStructured({ kind: "text", body: "⏰ Recordatorio para el " + fmtWhen(at) + ": " + text, p4: { t: "rem", at, text } });
     return ok ? "" : "Quedó programado, pero no pude mandar la tarjeta al chat.";

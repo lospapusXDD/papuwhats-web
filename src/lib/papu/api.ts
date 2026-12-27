@@ -18,6 +18,8 @@ export type ApiMessage = {
   msg: string;
   created_at: string;
   read: boolean;
+  /** Cómo llegó, si el chat va cifrado (lo pone la web, no el servidor). */
+  e2?: import("@/lib/papu/e2ee").MarcaE2;
 };
 
 export type ApiConversation = {
@@ -182,9 +184,9 @@ export const PapuApi = {
     }
   },
 
-  async getMessages(withNick: string): Promise<ApiMessage[]> {
+  async getMessages(withNick: string, limit = 150): Promise<ApiMessage[]> {
     try {
-      const url = getBaseUrl() + "/papuwhats/messages?with=" + encodeURIComponent(withNick) + "&limit=150";
+      const url = getBaseUrl() + "/papuwhats/messages?with=" + encodeURIComponent(withNick) + "&limit=" + limit;
       const res = await fetch(url, { headers: this.getHeaders() });
       if (!res.ok) return [];
       const data = await res.json();

@@ -391,7 +391,7 @@ export type FxId = (typeof FX)[number];
 export const FX_LABEL: Record<FxId, string> = { confetti: "🎉 Confeti", hearts: "❤️ Corazones", fire: "🔥 Fuego", stars: "✨ Estrellas" };
 
 const P4_NICK = /^[A-Za-z0-9_.\-áéíóúÁÉÍÓÚñÑüÜ]{1,40}$/;
-const MEDIA_PATH = /^(\/papuwhats\/media\/[A-Za-z0-9_-]{1,80}|https:\/\/[^\s"'<>]{1,400})$/;
+const MEDIA_PATH = /^(\/papuwhats\/media\/[A-Za-z0-9_-]{1,80}(?:#e2=[A-Za-z0-9_-]{43}&h=[A-Za-z0-9_-]{43}&m=[a-z]+\/[a-z0-9.+-]+)?|https:\/\/[^\s"'<>]{1,400})$/;
 const num = (v: unknown, min: number, max: number) => (typeof v === "number" && Number.isFinite(v) && v >= min && v <= max ? v : null);
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : undefined);
 

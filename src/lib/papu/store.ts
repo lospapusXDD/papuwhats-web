@@ -11,6 +11,8 @@ import type { Account, AppView, Chat, LiveCall, Message, PendingAuth, Tone, User
 import { Plus2, groupChatId, groupIdOf, isGroupChatId, resolveMediaUrl, type ApiGroup } from "@/lib/papu/plus2";
 import { isMutedNow } from "@/lib/papu/plus3";
 import { skipByMentions, useApp5 } from "@/lib/papu/plus5";
+import { ErrorEnvio, e2Abrir, e2Listo, e2Preparar, e2Previa, e2Salir, useE2ee } from "@/lib/papu/e2ee";
+import { juntarMensajes, mencionesVisibles } from "@/lib/papu/e2ee-pure";
 
 const lastSeenConvs = new Map<string, number>();
 const lastSeenIncomingReqs = new Set<string>();
@@ -27,7 +29,16 @@ let groupsNotReady = false;
 const groupReadMarks = new Map<number, number>();
 
 /** Envía el texto crudo (texto o JSON {kind,...}) al DM o al grupo. */
-async function apiSend(chatId: string, payload: string): Promise<{ id: number | string } | null> {
+async function apiSend(chatId: string, claro: string): Promise<{ id: number | string } | null> {
+  let payload: string;
+  try {
+    // Si el chat va cifrado, de aquí para allá solo sale el sobre.
+    payload = await e2Preparar(chatId, claro, usePapu.getState().sessionUserId);
+  } catch (e) {
+    const texto = claro.startsWith('{"kind"') ? "" : claro;
+    useE2ee.setState({ devuelto: { chatId, texto, aviso: e instanceof ErrorEnvio ? e.message : "No pude cifrar el mensaje." } });
+    return null;
+  }
   if (isGroupChatId(chatId)) {
     const gid = groupIdOf(chatId);
     if (!gid) return null;
@@ -60,21 +71,30 @@ export function forwardPayload(message: Message): string | null {
 }
 
 /** Trae los mensajes de un DM o de un grupo, ya convertidos. */
-async function fetchChatMessages(chatId: string, myNick: string): Promise<Message[] | null> {
+async function fetchChatMessages(chatId: string, myNick: string, limit = 150): Promise<Message[] | null> {
   if (isGroupChatId(chatId)) {
     const gid = groupIdOf(chatId);
     if (!gid) return null;
-    const r = await Plus2.groupMessages(gid);
+    const r = await Plus2.groupMessages(gid, limit);
     if (!r.ok) return null;
     const maxId = r.data.reduce((m, x) => Math.max(m, Number(x.id) || 0), 0);
     if (maxId > (groupReadMarks.get(gid) || 0)) {
       groupReadMarks.set(gid, maxId);
       void Plus2.markGroupRead(gid, maxId);
     }
-    return r.data.map((m) => parseApiMessage({ ...m, to_nick: "", read: false }, myNick));
+    return (await e2Abrir(chatId, r.data, myNick)).map((m) => parseApiMessage({ ...m, to_nick: "", read: false }, myNick));
   }
-  const apiMsgs = await PapuApi.getMessages(chatId);
+  const apiMsgs = await e2Abrir(chatId, await PapuApi.getMessages(chatId, limit), myNick);
   return apiMsgs.map((m) => parseApiMessage(m, myNick));
+}
+
+/** Un chat cifrado pesa más: cada segundo se piden los últimos y cada 15 s la lista completa. */
+let completoEn = { chatId: "", at: 0 };
+function lecturaCorta(chat: Chat | undefined) {
+  if (!chat || !chat.messages.some((m) => m.e2)) return false;
+  if (completoEn.chatId === chat.id && Date.now() - completoEn.at < 15_000) return true;
+  completoEn = { chatId: chat.id, at: Date.now() };
+  return false;
 }
 
 function groupToChat(g: ApiGroup, existing: Chat | undefined): Chat {
@@ -261,6 +281,7 @@ export function parseApiMessage(m: ApiMessage, myNick: string): Message {
     ...extra,
     createdAt: new Date(m.created_at).getTime(),
     status: m.read ? "read" : "delivered",
+    ...(m.e2 ? { e2: m.e2 } : {}),
   };
 }
 
@@ -503,6 +524,9 @@ export const usePapu = create<PapuState>()(
         stopRing();
         cleanupCall();
         PapuApi.clearToken();
+        // Lo que se abrió de chats cifrados no se queda escrito en este equipo.
+        patchUser(set, get, (data) => ({ ...data, chats: data.chats.map((c) => (c.messages.some((m) => m.e2) ? { ...c, messages: c.messages.filter((m) => !m.e2) } : c)) }));
+        e2Salir();
         set({
           sessionUserId: null,
           pending: null,
@@ -648,6 +672,12 @@ export const usePapu = create<PapuState>()(
               ),
             }));
             void get().syncFromApi();
+          } else if (useE2ee.getState().devuelto?.chatId === chatId) {
+            // No salió porque el chat cifrado está en pausa: se quita y el texto vuelve a la caja.
+            patchUser(set, get, (data) => ({
+              ...data,
+              chats: data.chats.map((c) => (c.id === chatId ? { ...c, messages: c.messages.filter((m) => m.id !== tempId) } : c)),
+            }));
           }
         } else {
           // Si es cuenta de demostración local, simular respuesta
@@ -728,6 +758,11 @@ export const usePapu = create<PapuState>()(
               ),
             }));
             void get().syncFromApi();
+          } else if (useE2ee.getState().devuelto?.chatId === chatId) {
+            patchUser(set, get, (data) => ({
+              ...data,
+              chats: data.chats.map((c) => (c.id === chatId ? { ...c, messages: c.messages.filter((m) => m.id !== tempId) } : c)),
+            }));
           }
         }
       },
@@ -1033,6 +1068,10 @@ export const usePapu = create<PapuState>()(
             PapuApi.checkCalls(),
           ]);
 
+          if (await e2Listo(myNick)) {
+            for (const c of convs) if ((Number(c.unread_count) || 0) > 0) c.last_message = await e2Previa(c.contact, c.last_message, c.last_message_at, myNick);
+          }
+
           // Señalización de llamadas en tiempo real
           const currentCall = get().call;
           if (callInfo?.incoming) {
@@ -1185,7 +1224,7 @@ export const usePapu = create<PapuState>()(
             const lastAt = g.last_message_at ? new Date(g.last_message_at).getTime() : 0;
             const prevAt = lastSeenGroups.get(cid) || 0;
             const chatState = current(get)?.data.chats.find((c) => c.id === cid);
-            const quiet = skipByMentions(useApp5.getState().state, cid, g.last_message, myNick);
+            const quiet = skipByMentions(useApp5.getState().state, cid, mencionesVisibles(g.last_message), myNick);
             if (cid !== activeChat && (Number(g.unread_count) || 0) > 0 && lastAt > prevAt && prevAt > 0 && !chatState?.muted && !isMutedNow(cid) && !quiet) {
               if (soundOn(get)) playReceive(cid);
               void notifyUser("👥 " + String(g.name || "Grupo"), { body: "Nuevo mensaje en el grupo", tag: "grp-" + g.id });
@@ -1224,10 +1263,11 @@ export const usePapu = create<PapuState>()(
 
           // Si hay chat activo, traer los mensajes de inmediato
           if (activeChat && activeChat !== "valeria" && activeChat !== "mateo") {
-            const formattedMsgs = await fetchChatMessages(activeChat, myNick);
+            const corta = lecturaCorta(current(get)?.data.chats.find((c) => c.id === activeChat));
+            const leidos = await fetchChatMessages(activeChat, myNick, corta ? 25 : 150);
+            const curChat = current(get)?.data.chats.find((c) => c.id === activeChat);
+            const formattedMsgs = leidos && corta && curChat ? juntarMensajes(curChat.messages, leidos) : leidos;
             if (formattedMsgs && formattedMsgs.length > 0) {
-
-              const curChat = current(get)?.data.chats.find((c) => c.id === activeChat);
               const prevMsgCount = curChat?.messages.length || 0;
               const lastPrev = curChat?.messages[prevMsgCount - 1];
               const lastNew = formattedMsgs[formattedMsgs.length - 1];

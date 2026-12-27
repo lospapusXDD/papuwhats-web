@@ -17,6 +17,7 @@ import {
   type ApiStarred,
 } from "@/lib/papu/plus2";
 import type { Chat } from "@/lib/papu/types";
+import { e2Abrir } from "@/lib/papu/e2ee";
 
 type LiveState = {
   presence: Record<string, ApiPresence>;
@@ -148,7 +149,11 @@ export async function loadChatExtras(chatId: string, force = false) {
   extrasFor = chatId;
   extrasAt = now;
   const [pins, eph] = await Promise.all([Plus2.pins(chatId), Plus2.ephemeral(chatId)]);
-  if (pins.ok) useLive.setState((s) => ({ pins: { ...s.pins, [chatId]: pins.data.slice(0, 3) } }));
+  if (pins.ok) {
+    const filas = pins.data.slice(0, 3).map((p) => ({ ...p, id: p.message_id }));
+    const abiertos = await e2Abrir(chatId, filas, usePapu.getState().sessionUserId, true);
+    useLive.setState((s) => ({ pins: { ...s.pins, [chatId]: abiertos } }));
+  }
   else markNotReady("pins", pins.notReady);
   if (eph.ok) useLive.setState((s) => ({ ephemeral: { ...s.ephemeral, [chatId]: eph.data.seconds } }));
   else markNotReady("ephemeral", eph.notReady);
@@ -177,7 +182,8 @@ export async function loadStarred() {
   const r = await Plus2.starred();
   if (!r.ok) return markNotReady("starred", r.notReady);
   const keys: Record<string, true> = {};
-  r.data.forEach((it) => {
+  const abiertos: ApiStarred[] = [];
+  for (const it of r.data) {
     const key = String(it.chat_key || "");
     // chat_key del servidor: "dm:a|b" o "g:id" → id de chat local
     let chatId = key;
@@ -186,8 +192,10 @@ export async function loadStarred() {
       chatId = key.slice(3).split("|").find((n) => lc(n) !== me) || key;
     }
     keys[starKey(chatId, it.message_id)] = true;
-  });
-  useLive.setState({ starred: r.data, starredKeys: keys });
+    const [a] = await e2Abrir(chatId, [{ ...it, id: it.message_id }], usePapu.getState().sessionUserId, true);
+    abiertos.push(a ?? it);
+  }
+  useLive.setState({ starred: abiertos, starredKeys: keys });
 }
 export async function toggleStar(chatId: string, messageId: string): Promise<string | null> {
   if (!isServerId(messageId)) return "Espera a que el mensaje se envíe.";

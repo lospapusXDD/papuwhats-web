@@ -54,6 +54,8 @@ import { MSG_TONES, previewTone } from "@/lib/papu/audio";
 import { clock, previewText } from "@/lib/papu/format";
 import { formatPPC, pollTally, type FoldedChat } from "@/lib/papu/extras";
 import { groupChatId, groupIdOf, isGroupChatId, resolveMediaUrl } from "@/lib/papu/plus2";
+import { e2Medio, e2Preparar, esMedioCifrado } from "@/lib/papu/e2ee";
+import { BajarMedio, ImgMedio, VideoMedio } from "@/components/papu/e2ee";
 import { loadQrLib } from "@/lib/papu/plus3";
 import {
   DEFAULT_NOTIFY,
@@ -251,7 +253,12 @@ export function OnceBubble({ message, chatId, mine, openedBy }: { message: Messa
               return setErr(r.status === 410 ? "Ya la abriste." : r.error);
             }
             onceOpened.add(ref);
-            setUrl(resolveMediaUrl(r.data.url) ?? r.data.url);
+            // Cifrada: se baja por la dirección que da el servidor y se abre con la llave del mensaje.
+            try {
+              setUrl(esMedioCifrado(message.mediaUrl) ? await e2Medio(message.mediaUrl, r.data.url) : (resolveMediaUrl(r.data.url) ?? r.data.url));
+            } catch {
+              setErr("No pude abrirla.");
+            }
           });
         }}
       >
@@ -1479,15 +1486,15 @@ export function GallerySheet({ chat, messages, onZoom, onJump, onClose }: { chat
           {media.map((m) =>
             m.kind === "video" ? (
               <button key={m.id} type="button" className="relative aspect-square overflow-hidden rounded bg-black" onClick={() => { onClose(); onJump(m.id); }}>
-                <video src={m.mediaUrl} preload="metadata" muted className="size-full object-cover" />
+                <VideoMedio src={m.mediaUrl} preload="metadata" muted className="size-full object-cover" />
                 <span className="absolute bottom-1 right-1 text-xs">🎬</span>
               </button>
             ) : (
-              <img key={m.id} src={m.mediaUrl} alt="" loading="lazy" className={cn("aspect-square w-full cursor-pointer rounded object-cover", m.sticker && "object-contain")} onClick={() => onZoom(m.mediaUrl!)} />
+              <ImgMedio key={m.id} src={m.mediaUrl} alt="" loading="lazy" className={cn("aspect-square w-full cursor-pointer rounded object-cover", m.sticker && "object-contain")} onAbierta={onZoom} />
             ),
           )}
           {albumUrls.map((a, i) => (
-            <img key={a.url + i} src={a.url} alt="" loading="lazy" className="aspect-square w-full cursor-pointer rounded object-cover" onClick={() => onZoom(a.url)} />
+            <ImgMedio key={a.url + i} src={a.url} alt="" loading="lazy" className="aspect-square w-full cursor-pointer rounded object-cover" onAbierta={onZoom} />
           ))}
           {media.length + albumUrls.length === 0 ? <p className="col-span-3 py-6 text-center text-sm text-mute">Nada todavía.</p> : null}
         </div>
@@ -1510,7 +1517,7 @@ export function GallerySheet({ chat, messages, onZoom, onJump, onClose }: { chat
             <li key={m.id} className="flex items-center gap-2 rounded-xl border border-line bg-ink p-2 text-sm">
               <FileText className="size-5 shrink-0 text-amber" />
               <span className="min-w-0 flex-1 truncate">{m.mediaName || m.body}</span>
-              {m.mediaUrl ? <a href={m.mediaUrl} download className="text-xs text-amber">Bajar</a> : null}
+              {m.mediaUrl ? <BajarMedio url={m.mediaUrl} nombre={(m.mediaName || m.body || "archivo").replace(/ · [\d.]+ [KM]?B$/, "")} /> : null}
             </li>
           ))}
           {files.length === 0 ? <p className="py-6 text-center text-sm text-mute">Nada todavía.</p> : null}
@@ -2194,7 +2201,13 @@ export function StatusReplyBar({ owner, text, thumb, onSent }: { owner: string; 
   const send = (body: string) =>
     run(async () => {
       const payload = JSON.stringify({ kind: "text", body, p4: { t: "st", ...(text ? { text: text.slice(0, 120) } : {}), ...(thumb ? { thumb } : {}) } });
-      const r = await PapuApi.sendMessage(owner, payload);
+      let sobre: string;
+      try {
+        sobre = await e2Preparar(owner, payload, usePapu.getState().sessionUserId);
+      } catch (e) {
+        return onSent((e as Error).message);
+      }
+      const r = await PapuApi.sendMessage(owner, sobre);
       onSent(r ? "Respuesta enviada a " + owner + " ✅" : "No pude enviar la respuesta.");
       setMsg("");
     });

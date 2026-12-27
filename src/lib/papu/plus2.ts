@@ -63,6 +63,8 @@ export function chatQuery(chatId: string) {
 }
 
 const MEDIA_PATH_RE = /^\/papuwhats\/media\/[A-Za-z0-9_-]{16,64}$/;
+/** Un archivo cifrado lleva su llave después del #; esa parte nunca viaja al servidor. */
+const MEDIA_LLAVE_RE = /#e2=[A-Za-z0-9_-]{43}&h=[A-Za-z0-9_-]{43}&m=[a-z]+\/[a-z0-9.+-]+$/i;
 
 /**
  * URL segura para mostrar un archivo: las rutas del servidor se completan con la
@@ -70,7 +72,7 @@ const MEDIA_PATH_RE = /^\/papuwhats\/media\/[A-Za-z0-9_-]{16,64}$/;
  */
 export function resolveMediaUrl(url: unknown): string | undefined {
   if (typeof url !== "string" || !url) return undefined;
-  if (MEDIA_PATH_RE.test(url)) return getBaseUrl() + url;
+  if (MEDIA_PATH_RE.test(url.replace(MEDIA_LLAVE_RE, ""))) return getBaseUrl() + url;
   if (/^data:(image|audio|video|application)\/[a-z0-9.+-]+(;[a-z0-9=.+-]+)*;base64,/i.test(url)) return url;
   if (/^blob:/i.test(url)) return url;
   if (/^https:\/\//i.test(url)) return url;

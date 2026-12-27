@@ -91,6 +91,8 @@ import {
 import { ensureAvatars } from "@/lib/papu/plus3-live";
 import { groupIdOf } from "@/lib/papu/plus2";
 import { forwardPayload } from "@/lib/papu/store";
+import { e2Subir, useE2ee } from "@/lib/papu/e2ee";
+import { EsperaMedio, LineaCifrado, MarcaCifrado, useMensajeAbierto } from "@/components/papu/e2ee";
 import {
   ContactSheet,
   DrawPad,
@@ -195,6 +197,8 @@ export function Thread() {
   const [attach, setAttach] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [zoom, setZoom] = useState<string | null>(null);
+  const devuelto = useE2ee((s) => s.devuelto);
+  const chatE2ee = useE2ee((s) => (activeChatId ? s.chats[activeChatId] : undefined));
   const [notice, setNotice] = useState("");
   const [recording, setRecording] = useState(false);
   const [elapsed, setElapsed] = useState(0);
@@ -290,8 +294,11 @@ export function Thread() {
     if (isDemo || !activeChatId || activeChatId === "valeria" || activeChatId === "mateo") return null;
     if (!canUpload(blob.type, blob.size)) {
       if (blob.size > 15 * 1024 * 1024) return { error: "El archivo pesa más de 15 MB." };
+      if (chatE2ee && chatE2ee.modo !== "abierto") return { error: "Ese tipo de archivo no se puede mandar en un chat cifrado." };
       return null;
     }
+    const cifrado = await e2Subir(activeChatId, blob, sessionUserId);
+    if (cifrado) return cifrado;
     const r = await Plus2.upload(blob, name);
     if (r.ok) return { url: r.data.url };
     if (r.notReady) return null;
@@ -314,6 +321,14 @@ export function Thread() {
     setEmojiOpen(false);
     setReactFor(null);
   }, [activeChatId]);
+
+  // Un texto que no salió (el chat cifrado quedó en pausa) vuelve a la caja, con el motivo.
+  useEffect(() => {
+    if (!devuelto || devuelto.chatId !== activeChatId) return;
+    if (devuelto.texto) setText((t) => t || devuelto.texto);
+    setNotice(devuelto.aviso);
+    useE2ee.setState({ devuelto: null });
+  }, [devuelto, activeChatId]);
 
   const hasOnce = !!chat?.messages.some((m) => m.once && m.author === "me");
   useEffect(() => {
@@ -761,6 +776,8 @@ export function Thread() {
           ) : null}
         </div>
       </header>
+
+      {!isDemo ? <LineaCifrado chat={chat} /> : null}
 
       {searchOpen ? (
         <ChatSearchBar
@@ -1230,7 +1247,7 @@ export function Thread() {
       {lookOpen ? <ChatLookDialog chat={chat} onClose={() => setLookOpen(false)} /> : null}
       {muteOpen ? <MuteDialog chat={chat} onClose={() => setMuteOpen(false)} /> : null}
       {inviteOpen ? <InviteDialog chat={chat} onClose={() => setInviteOpen(false)} /> : null}
-      {reportFor ? <ReportDialog nick={reportFor.nick} messageId={reportFor.messageId} onClose={() => setReportFor(null)} /> : null}
+      {reportFor ? <ReportDialog nick={reportFor.nick} messageId={reportFor.messageId} chatId={chat.id} onClose={() => setReportFor(null)} /> : null}
       {payOpen ? <PaymentComposer to={chat.title} onSend={sendPayment} onClose={() => setPayOpen(false)} /> : null}
       {reactFor ? (
         <div className="fixed inset-0 z-40 flex items-end justify-center bg-ink/70 p-3 sm:items-center" onClick={() => setReactFor(null)} role="presentation">
@@ -1283,7 +1300,7 @@ function MenuItem({ label, onClick, icon }: { label: string; onClick: () => void
 }
 
 function Bubble({
-  message,
+  message: crudo,
   mine,
   quoted,
   selected,
@@ -1335,6 +1352,8 @@ function Bubble({
   onToggleReaction: (emoji: string) => void;
   onVote: (option: number, picks?: number[]) => void;
 }) {
+  const ahorro = useApp4((s) => s.state.saver);
+  const { message, espera, abrir } = useMensajeAbierto(crudo, ahorro);
   const edited = folded.edits.has(message.id);
   const sticker = message.kind === "image" && !!message.sticker && !!message.mediaUrl;
   // Reto 3 · deslizar a la derecha para responder (dedo o lápiz, no ratón).
@@ -1524,7 +1543,8 @@ function Bubble({
           </div>
           </SaverGate>
         ) : null}
-        {message.kind === "voice" ? <VoiceNote message={message} /> : null}
+        {espera ? <EsperaMedio kind={message.kind} espera={espera} abrir={abrir} /> : null}
+        {message.kind === "voice" && !espera ? <VoiceNote message={message} /> : null}
         {message.kind === "file" ? (
           <div className="mb-1 flex items-center justify-between gap-3 rounded-xl bg-ink/30 p-2 text-sm">
             <span className="flex min-w-0 items-center gap-2">
@@ -1563,9 +1583,11 @@ function Bubble({
         ) : message.kind === "text" && !hideBody ? (
           <>
             <FormattedText text={message.body} highlight={highlight} me={myNick} />
-            <LinkPreview text={message.body} />
+            {/* La vista previa la pide el servidor: en un chat cifrado se enteraría del link. */}
+            {message.e2 ? null : <LinkPreview text={message.body} />}
           </>
         ) : null}
+        <MarcaCifrado message={message} />
         <ReactionChips reactions={folded.reactions.get(message.id) ?? []} onToggle={onToggleReaction} />
         <span className={cn("mt-1 flex items-center justify-end gap-1 text-xs text-bone-dim tabular-nums", bare && "w-fit ml-auto rounded-full bg-ink/70 px-2 py-0.5")}>
           {pinned ? <Pin className="size-3 text-amber" aria-label="Fijado" /> : null}
