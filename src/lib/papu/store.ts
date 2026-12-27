@@ -13,6 +13,7 @@ import { isMutedNow } from "@/lib/papu/plus3";
 import { skipByMentions, useApp5 } from "@/lib/papu/plus5";
 import { ErrorEnvio, e2Abrir, e2Listo, e2Preparar, e2Previa, e2Salir, useE2ee } from "@/lib/papu/e2ee";
 import { juntarMensajes, mencionesVisibles } from "@/lib/papu/e2ee-pure";
+import { GUARDADO_LS, limpiarClavesGuardadas } from "@/lib/papu/guardado";
 
 const lastSeenConvs = new Map<string, number>();
 const lastSeenIncomingReqs = new Set<string>();
@@ -185,6 +186,8 @@ type StructuredInput = Partial<Omit<Message, "id" | "author" | "createdAt" | "st
 function isLocalChat(chatId: string) {
   return chatId === "valeria" || chatId === "mateo";
 }
+
+limpiarClavesGuardadas();
 
 const memory = new Map<string, string>();
 
@@ -391,7 +394,6 @@ export const usePapu = create<PapuState>()(
               mode: input.mode,
               name: DEMO_ID,
               email: DEMO_EMAIL,
-              password: DEMO_PASSWORD,
               code: six(),
             },
           });
@@ -416,7 +418,6 @@ export const usePapu = create<PapuState>()(
                 mode: "login",
                 name: cleanIdentifier,
                 email: loginRes.email || cleanIdentifier,
-                password,
                 code: "",
                 tempToken: loginRes.tempToken,
               },
@@ -1300,7 +1301,7 @@ export const usePapu = create<PapuState>()(
       },
     }),
     {
-      name: "papuwhats.v1",
+      name: GUARDADO_LS,
       storage: createJSONStorage(() => safeStorage),
       skipHydration: true,
       partialize: (s) => ({

@@ -105,11 +105,11 @@ export type UserData = {
   myStatus: { text: string; at: number } | null;
 };
 
+/** Se guarda en el navegador mientras se escribe el código: aquí nunca va la clave. */
 export type PendingAuth = {
   mode: "login" | "register";
   name: string;
   email: string;
-  password: string;
   code: string;
   tempToken?: string;
 };
