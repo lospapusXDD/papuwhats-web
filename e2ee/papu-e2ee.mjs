@@ -1,7 +1,7 @@
 /**
  * Cifrado de extremo a extremo de los chats privados (papusbank y PapusWhats).
  *
- * El MISMO archivo vive en los dos repos: papubank/js/e2ee/ y papuwhats-web/public/e2ee/.
+ * El MISMO archivo vive en los dos repos: papubank/js/e2ee/ y papuwhats-web/e2ee/.
  * Si cambias uno, copia el otro (scripts/probar-e2ee.mjs compara la huella).
  *
  * Aquí no hay criptografía propia. Todo lo hace OpenPGP.js (estándar RFC 9580, la mantiene Proton):
