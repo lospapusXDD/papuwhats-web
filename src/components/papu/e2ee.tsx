@@ -11,7 +11,7 @@ function textoLinea(e: EstadoChat, chat: Chat, me: string | null) {
   if (e.modo === "pausado") return e.motivo === "yo" ? "En pausa: escribe tu código para seguir aquí" : e.cambiaron.length ? `En pausa: la clave de ${e.cambiaron[0]} cambió. Toca para revisar` : "En pausa: toca para revisar";
   if (e.modo === "cifrado") {
     if (e.faltan.length) return `Cifrado. ${e.faltan.join(", ")} no podrá leer hasta que lo active`;
-    return isGroupChatId(chat.id) ? "Cifrado: solo lo leen las personas del grupo" : chat.id === me ? "Cifrado: solo lo lees tú" : "Cifrado: solo lo leen ustedes dos";
+    return isGroupChatId(chat.id) ? "Cifrado: lo nuevo solo lo leen las personas del grupo" : chat.id === me ? "Cifrado: lo nuevo solo lo lees tú" : "Cifrado: lo nuevo solo lo leen ustedes dos";
   }
   if (e.motivo === "yo") return "Sin cifrar: toca para activarlo";
   if (e.motivo === "canal") return "Los canales no van cifrados";
