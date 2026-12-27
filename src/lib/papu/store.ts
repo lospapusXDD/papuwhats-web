@@ -11,6 +11,7 @@ import type { Account, AppView, Chat, LiveCall, Message, PendingAuth, Tone, User
 import { Plus2, groupChatId, groupIdOf, isGroupChatId, resolveMediaUrl, type ApiGroup } from "@/lib/papu/plus2";
 import { isMutedNow } from "@/lib/papu/plus3";
 import { skipByMentions, useApp5 } from "@/lib/papu/plus5";
+import { GUARDADO_LS, limpiarClavesGuardadas } from "@/lib/papu/guardado";
 
 const lastSeenConvs = new Map<string, number>();
 const lastSeenIncomingReqs = new Set<string>();
@@ -165,6 +166,8 @@ type StructuredInput = Partial<Omit<Message, "id" | "author" | "createdAt" | "st
 function isLocalChat(chatId: string) {
   return chatId === "valeria" || chatId === "mateo";
 }
+
+limpiarClavesGuardadas();
 
 const memory = new Map<string, string>();
 
@@ -370,7 +373,6 @@ export const usePapu = create<PapuState>()(
               mode: input.mode,
               name: DEMO_ID,
               email: DEMO_EMAIL,
-              password: DEMO_PASSWORD,
               code: six(),
             },
           });
@@ -395,7 +397,6 @@ export const usePapu = create<PapuState>()(
                 mode: "login",
                 name: cleanIdentifier,
                 email: loginRes.email || cleanIdentifier,
-                password,
                 code: "",
                 tempToken: loginRes.tempToken,
               },
@@ -1260,7 +1261,7 @@ export const usePapu = create<PapuState>()(
       },
     }),
     {
-      name: "papuwhats.v1",
+      name: GUARDADO_LS,
       storage: createJSONStorage(() => safeStorage),
       skipHydration: true,
       partialize: (s) => ({

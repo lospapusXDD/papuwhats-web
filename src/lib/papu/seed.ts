@@ -22,7 +22,7 @@ export function demoAccount(): Account {
     id: DEMO_ID,
     name: DEMO_NAME,
     email: DEMO_EMAIL,
-    password: DEMO_PASSWORD,
+    password: "",
     about: "Disponible. Armando PapuWhats.",
   };
 }
